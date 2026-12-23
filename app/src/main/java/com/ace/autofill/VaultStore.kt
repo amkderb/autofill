@@ -397,7 +397,7 @@ class VaultStore private constructor(context: Context) {
         if (on) awardEgg("learn_toggle")
     }
 
-    fun setLockOnLeave(on: Boolean) { lockOnLeave = on; save() }
+    fun changeLockOnLeave(on: Boolean) { lockOnLeave = on; save() }
 
     fun setBiometric(on: Boolean) {
         biometricOn = on

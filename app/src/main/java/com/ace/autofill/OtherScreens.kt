@@ -190,7 +190,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
             KCard {
                 PButton("LOCK NOW", modifier = Modifier.fillMaxWidth()) { store.lock() }
                 Spacer(Modifier.height(8.dp))
-                SwitchRow("Instant lock when leaving", "Locks as soon as the app leaves the screen or the phone sleeps", store.lockOnLeave) { store.setLockOnLeave(it) }
+                SwitchRow("Instant lock when leaving", "Locks as soon as the app leaves the screen or the phone sleeps", store.lockOnLeave) { store.changeLockOnLeave(it) }
                 if (bioAvail) {
                     SwitchRow("Fingerprint unlock", "Use the sensor instead of your PIN", store.biometricOn) { store.setBiometric(it) }
                 } else {
