@@ -1,7 +1,9 @@
 name: Patch 1
 
 on:
-  workflow_dispatch:
+  push:
+    paths:
+      - trigger.txt
 
 permissions:
   contents: write
@@ -34,7 +36,7 @@ patch('app/src/main/java/com/ace/autofill/Ui.kt', [
 ])
 print('patched')
 PY
-          rm -f .github/workflows/patch1.yml
+          rm -f .github/workflows/patch1.yml trigger.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
