@@ -68,7 +68,7 @@ fun ProfilesScreen(store: VaultStore) {
                 }
                 Spacer(Modifier.height(8.dp))
                 PButton("ADD PROFILE", modifier = Modifier.fillMaxWidth()) {
-                    if (store.addProfile(newName, newColor)) {
+                    if (store.addProfile(newName, newColor) != null) {
                         newName = ""
                         newColor = (newColor + 1) % C.AppColors.size
                     }
@@ -215,7 +215,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 PButton("OPEN AUTOFILL SETTINGS", modifier = Modifier.fillMaxWidth()) {
                     try {
                         val i = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                            putExtra(Settings.EXTRA_AUTOFILL_SERVICE, ComponentName(ctx, AutoFillService::class.java))
+                            putExtra("android.provider.extra.AUTOFILL_SERVICE", ComponentName(ctx, AutoFillService::class.java))
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         ctx.startActivity(i)
