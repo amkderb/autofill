@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AutoFill</string>
+    <string name="accessibility_label">AutoFill field learner</string>
+    <string name="accessibility_desc">Watches fields you type in so AutoFill can offer to save new details. It never saves anything without asking you first.</string>
+</resources>
