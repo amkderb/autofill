@@ -184,6 +184,51 @@ tap_scroll() {
   return 1
 }
 
+tap_top_text() {
+  # Taps the UPPER-MOST exact match: the profile chips and the group filter chips share names
+  # (SCHOOL / PERSONAL), and the profile chips sit above the filter row.
+  local want="$1"
+  dump_ui toptap
+  local coords
+  coords=$(python3 - "$OUT/toptap.xml" "$want" "$H" "$W" <<'PY'
+import sys, re, xml.etree.ElementTree as ET
+path, want, H, W = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+try:
+    root = ET.parse(path).getroot()
+except Exception:
+    print(''); sys.exit(0)
+best = None
+for n in root.iter('node'):
+    txt = (n.get('text') or '').strip()
+    desc = (n.get('content-desc') or '').strip()
+    m = re.match(r'\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', n.get('bounds') or '')
+    if not m:
+        continue
+    x1, y1, x2, y2 = (int(m.group(i)) for i in (1, 2, 3, 4))
+    if x2 <= x1 or y2 <= y1:
+        continue
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    if not (10 <= cx < W - 10 and 10 <= cy < H - 10):
+        continue
+    if txt == want or desc == want:
+        if best is None or cy < best[0]:
+            best = (cy, cx)
+if best is not None:
+    print(f"{best[1]} {best[0]}")
+PY
+)
+  coords=$(echo "$coords" | tr -d '\r' | tail -1)
+  if [ -n "$coords" ]; then
+    adb shell input tap $coords
+    sleep 1
+    echo "tapped top [$want] at $coords" | tee -a "$OUT/taps.txt"
+    return 0
+  else
+    echo "NOT FOUND: [$want]" | tee -a "$OUT/taps.txt"
+    return 1
+  fi
+}
+
 type_pin() {
   local digits="$1"
   dump_ui pinpad
@@ -298,8 +343,7 @@ check "main empty state" "NOTHING SAVED YET" "$OUT/06-main.xml"
 check "main ask pally button" "ASK PALLY" "$OUT/06-main.xml"
 check "main search desc" "Search fields" "$OUT/06-main.xml"
 check "main group all" "ALL" "$OUT/06-main.xml"
-check "main add field" "＋ ADD FIELD" "$OUT/06-main.xml"
-check "main learned button" "LEARNED FIELDS (0)" "$OUT/06-main.xml"
+# these two sit below the fold of the full 15-field list; the short filtered list shows them (checked on 15-empty-search)
 check "main full name row" "FULL NAME" "$OUT/06-main.xml"
 check "main tap to add" "Tap to add" "$OUT/06-main.xml"
 
@@ -365,7 +409,7 @@ sleep 1
 tap_scroll "Mask this field" 5 || true
 sleep 2
 tap_scroll "COPY VALUE" 3 || true
-sleep 2
+sleep 0.4
 dump_ui 11-masked-copy
 check "copy value banner" "Full name copied" "$OUT/11-masked-copy.xml"
 tap_text "← BACK" exact || true
@@ -385,8 +429,10 @@ check "search finds email" "amkderb@gmail.com" "$OUT/13-search.xml"
 check_not "search hides full name" "FULL NAME" "$OUT/13-search.xml"
 tap_text "CLEAR" exact || true
 sleep 1
-type_in_field "Search fields" "pally" 3
-sleep 2
+tap_text "Search fields" exact || true
+sleep 1
+adb shell input text "pally" || true
+sleep 0.4
 dump_ui 14-egg-search
 check "search egg fired" "EGG FOUND" "$OUT/14-egg-search.xml"
 check "egg toast" "eggs found" "$OUT/14-egg-search.xml"
@@ -396,6 +442,8 @@ type_in_field "Search fields" "zzzzzz" 3
 sleep 2
 dump_ui 15-empty-search
 check "empty search state" "NO FIELDS HERE" "$OUT/15-empty-search.xml"
+check "main add field" "＋ ADD FIELD" "$OUT/15-empty-search.xml"
+check "main learned button" "LEARNED FIELDS (0)" "$OUT/15-empty-search.xml"
 tap_text "CLEAR" exact || true
 sleep 1
 scroll_top
@@ -411,13 +459,13 @@ sleep 2
 # ---------- 5. profile switching ----------
 scroll_top
 sleep 1
-tap_text "SCHOOL" exact || true
+tap_top_text "SCHOOL" || true
 sleep 2
 dump_ui 17-school
 check "switched to school" "PROFILE: SCHOOL" "$OUT/17-school.xml"
 check "school empty" "0 / 15 FILLED" "$OUT/17-school.xml"
 check "school empty state" "NOTHING SAVED YET" "$OUT/17-school.xml"
-tap_text "PERSONAL" exact || true
+tap_top_text "PERSONAL" || true
 sleep 2
 dump_ui 18-personal
 check "switched back" "PROFILE: PERSONAL" "$OUT/18-personal.xml"
@@ -444,7 +492,10 @@ sleep 2
 dump_ui 20-profile-added
 check "profile added banner" "Profile added: Work" "$OUT/20-profile-added.xml"
 check "profile count 3" "3 PROFILE(S)" "$OUT/20-profile-added.xml"
-check "work listed" "WORK" "$OUT/20-profile-added.xml"
+scroll_down
+sleep 1
+dump_ui 20b-profile-added
+check "work listed" "WORK" "$OUT/20b-profile-added.xml"
 
 # ---------- 7. add custom field ----------
 tap_text "FIELDS" exact || true
@@ -466,13 +517,19 @@ sleep 1
 scroll_top
 sleep 1
 tap_scroll "SAVE FIELD" 6 || true
-sleep 2
-scroll_top
-sleep 1
+sleep 0.4
 dump_ui 22-custom-added
 check "custom added banner" "Field added: Passport" "$OUT/22-custom-added.xml"
-check "custom field listed" "PASSPORT" "$OUT/22-custom-added.xml"
-check "custom value listed" "A12345678" "$OUT/22-custom-added.xml"
+scroll_top
+sleep 1
+for i in b c d e; do
+  scroll_down
+  sleep 1
+  dump_ui "22$i-custom-added"
+done
+CUST_XMLS="$OUT/22b-custom-added.xml $OUT/22c-custom-added.xml $OUT/22d-custom-added.xml $OUT/22e-custom-added.xml"
+check_any "custom field listed" "PASSPORT" $CUST_XMLS
+check_any "custom value listed" "A12345678" $CUST_XMLS
 
 # ---------- 8. ask pally redacted card ----------
 scroll_top
@@ -490,7 +547,7 @@ check_not "share hides email" "amkderb@gmail.com" "$OUT/23-share.xml"
 check "share copy button" "COPY REDACTED CARD" "$OUT/23-share.xml"
 check "share share button" "SHARE CARD" "$OUT/23-share.xml"
 tap_text "COPY REDACTED CARD" exact || true
-sleep 2
+sleep 0.4
 dump_ui 24-share-copied
 check "share copied banner" "Redacted card copied" "$OUT/24-share-copied.xml"
 tap_text "← BACK" exact || true
@@ -502,7 +559,7 @@ sleep 2
 shot 25-activity 1
 dump_ui 25-activity
 check "activity title" "ACTIVITY" "$OUT/25-activity.xml"
-check "activity log header" "Autofill & usage log" "$OUT/25-activity.xml"
+check "activity log header" "Autofill &amp; usage log" "$OUT/25-activity.xml"
 check "activity saved entry" "SAVED" "$OUT/25-activity.xml"
 check "activity switched entry" "SWITCHED" "$OUT/25-activity.xml"
 check "activity profile added entry" "PROFILE ADDED" "$OUT/25-activity.xml"
@@ -537,7 +594,7 @@ scroll_down
 sleep 1
 dump_ui 26e-settings
 SET_XMLS="$OUT/26-settings.xml $OUT/26b-settings.xml $OUT/26c-settings.xml $OUT/26d-settings.xml $OUT/26e-settings.xml"
-check_any "settings feedback toggle" "Vibration & sound" $SET_XMLS
+check_any "settings feedback toggle" "Vibration &amp; sound" $SET_XMLS
 check_any "settings share card entry" "OPEN SHARE CARD" $SET_XMLS
 check_any "settings eggs counter" "EGGS FOUND" $SET_XMLS
 check_any "settings eggs log" "EGGS LOG" $SET_XMLS
@@ -590,7 +647,8 @@ check "backup saved text" "Saved backup:" "$OUT/30-backup-done.xml"
 check "backup share button" "SHARE BACKUP" "$OUT/30-backup-done.xml"
 adb shell run-as $PKG ls files/export 2>/dev/null | tr -d '\r' > "$OUT/backup_ls.txt" || true
 if grep -qi "autofill-backup" "$OUT/backup_ls.txt"; then echo "backup file written: YES" >> "$OUT/checks.txt"; else echo "backup file written: NO" >> "$OUT/checks.txt"; fi
-adb shell run-as $PKG sh -c 'cat files/export/*.afill' > "$OUT/backup_file.txt" 2>/dev/null || true
+BK=$(adb shell run-as $PKG ls files/export 2>/dev/null | tr -d '\r' | grep -i "autofill-backup" | head -1 || true)
+if [ -n "$BK" ]; then adb shell run-as $PKG cat "files/export/$BK" > "$OUT/backup_file.txt" 2>/dev/null || true; fi
 check_not "backup encrypted at rest" "Ahmed Mohamed" "$OUT/backup_file.txt"
 if grep -qF '"ct"' "$OUT/backup_file.txt"; then echo "backup has ciphertext: YES" >> "$OUT/checks.txt"; else echo "backup has ciphertext: NO" >> "$OUT/checks.txt"; fi
 tap_text "← BACK" exact || true

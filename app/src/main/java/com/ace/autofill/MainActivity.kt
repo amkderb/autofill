@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -80,9 +81,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun Root(store: VaultStore, resumeTick: Int) {
     var splash by remember { mutableStateOf(true) }
+    // Stay in setup until it finishes: createVault() flips hasVault/unlocked at once, and
+    // without this the recovery-code stage was swapped out before the user could see it.
+    var inSetup by remember { mutableStateOf(!store.hasVault) }
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         when {
-            !store.hasVault -> SetupFlow(store) {
+            inSetup || !store.hasVault -> SetupFlow(store) {
+                inSetup = false
                 store.lastMsg = "[SYSTEM] Vault created"
             }
             !store.unlocked -> LockScreen(store)
@@ -168,7 +173,7 @@ fun Shell(store: VaultStore, resumeTick: Int) {
     LaunchedEffect(store.eggFxTick) {
         if (store.eggFxTick > 0) {
             eggVisible = true
-            delay(2500)
+            delay(4500)
             eggVisible = false
         }
     }
