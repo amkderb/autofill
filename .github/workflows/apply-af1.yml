@@ -1,0 +1,23 @@
+name: Apply AutoFill fix 1
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply AutoFill fix 1 and push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download latest --pattern autofill-fix1.tar.gz --dir /tmp/up --clobber
+          tar xzf /tmp/up/autofill-fix1.tar.gz -C .
+          git status --short
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm --ignore-unmatch .github/workflows/apply-af1.yml
+          git add -A
+          git commit -m "AutoFill 1.0 fix: recovery code screen shown at setup, longer egg toast, gauntlet script fixes"
+          git push origin HEAD:main
+          gh release delete-asset latest autofill-fix1.tar.gz -y || true
