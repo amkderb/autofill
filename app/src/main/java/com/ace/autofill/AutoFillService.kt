@@ -1,0 +1,160 @@
+package com.ace.autofill
+
+import android.app.assist.AssistStructure
+import android.os.CancellationSignal
+import android.service.autofill.AutofillService
+import android.service.autofill.Dataset
+import android.service.autofill.FillCallback
+import android.service.autofill.FillRequest
+import android.service.autofill.FillResponse
+import android.service.autofill.SaveCallback
+import android.service.autofill.SaveRequest
+import android.view.View
+import android.view.autofill.AutofillId
+import android.view.autofill.AutofillValue
+import android.widget.RemoteViews
+
+class AutoFillService : AutofillService() {
+
+    private data class ParsedNode(
+        val id: AutofillId,
+        val signal: String,
+        val text: String,
+        val password: Boolean
+    )
+
+    private fun collect(structure: AssistStructure): List<ParsedNode> {
+        val out = mutableListOf<ParsedNode>()
+        fun walk(v: AssistStructure.ViewNode) {
+            try {
+                val aid = v.autofillId
+                val type = v.autofillType
+                if (aid != null && type == View.AUTOFILL_TYPE_TEXT) {
+                    val hint = v.hint?.toString() ?: ""
+                    val idEntry = v.idEntry ?: ""
+                    val hints = try {
+                        v.autofillHints?.joinToString(" ") ?: ""
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    val cls = v.className ?: ""
+                    val text = v.text?.toString() ?: ""
+                    val signal = "$hint $idEntry $hints $cls".lowercase()
+                    val password = signal.contains("password") || cls.contains("Password")
+                    out.add(ParsedNode(aid, signal, text, password))
+                }
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            } catch (_: Throwable) {
+            }
+        }
+        try {
+            for (i in 0 until structure.windowNodeCount) {
+                val root = structure.getWindowNodeAt(i).rootViewNode
+                if (root != null) walk(root)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    private fun matchField(store: VaultStore, profileId: String, node: ParsedNode): FillField? {
+        val key = FieldMatcher.matchKey(node.signal)
+        if (key != null) {
+            val f = store.fields.firstOrNull { it.profileId == profileId && it.builtin && it.key == key && it.isFilled() }
+            if (f != null) return f
+        }
+        val custom = store.fields.firstOrNull { f ->
+            f.profileId == profileId && !f.builtin && f.isFilled() && (
+                (f.matchWords.isNotBlank() && f.matchWords.split(",", " ").map { it.trim().lowercase() }.filter { it.length >= 2 }.any { node.signal.contains(it) }) ||
+                    (f.label.isNotBlank() && f.label.length >= 3 && node.signal.contains(f.label.lowercase()))
+                )
+        }
+        if (custom != null) return custom
+        return store.fields.firstOrNull { f ->
+            f.profileId == profileId && f.builtin && f.isFilled() && f.label.length >= 4 && node.signal.contains(f.label.lowercase())
+        }
+    }
+
+    override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
+        try {
+            val store = VaultStore.get(applicationContext)
+            if (!store.hasVault || !store.autofillOn) {
+                callback.onSuccess(null)
+                return
+            }
+            val structure = request.fillContexts.lastOrNull()?.structure
+            if (structure == null) {
+                callback.onSuccess(null)
+                return
+            }
+            val nodes = collect(structure)
+            if (nodes.isEmpty()) {
+                callback.onSuccess(null)
+                return
+            }
+            val response = FillResponse.Builder()
+            var datasets = 0
+            for (profile in store.profiles) {
+                val picked = mutableListOf<Pair<AutofillId, String>>()
+                val usedFieldIds = mutableSetOf<String>()
+                for (n in nodes) {
+                    if (n.password) continue
+                    val field = matchField(store, profile.id, n) ?: continue
+                    if (!usedFieldIds.add(field.id)) continue
+                    picked.add(Pair(n.id, field.value))
+                }
+                if (picked.isEmpty()) continue
+                val rv = RemoteViews(packageName, R.layout.autofill_dataset)
+                rv.setTextViewText(R.id.dataset_text, "AutoFill · ${profile.name} · ${picked.size} field(s)")
+                rv.setTextViewText(R.id.dataset_sub, "TAP TO FILL · NEVER AUTOMATIC")
+                val b = Dataset.Builder(rv)
+                for ((aid, value) in picked) {
+                    try {
+                        b.setValue(aid, AutofillValue.forText(value))
+                    } catch (_: Throwable) {
+                    }
+                }
+                try {
+                    response.addDataset(b.build())
+                    datasets += 1
+                } catch (_: Throwable) {
+                }
+            }
+            if (datasets == 0) {
+                callback.onSuccess(null)
+                return
+            }
+            callback.onSuccess(response.build())
+        } catch (_: Throwable) {
+            callback.onSuccess(null)
+        }
+    }
+
+    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        try {
+            val store = VaultStore.get(applicationContext)
+            if (store.hasVault) {
+                val structure = request.fillContexts.lastOrNull()?.structure
+                val nodes = if (structure != null) collect(structure) else emptyList()
+                val found = mutableListOf<Triple<String, String, String>>()
+                for (n in nodes) {
+                    if (n.password) continue
+                    val v = n.text.trim()
+                    if (v.isEmpty() || v.length > 120) continue
+                    if (store.fields.any { it.isFilled() && it.value == v }) continue
+                    if (found.any { it.third == v }) continue
+                    found.add(Triple(VaultUtil.guessLabel(n.signal), n.signal, v))
+                }
+                if (found.isNotEmpty()) {
+                    store.main.post {
+                        for ((label, signal, value) in found) {
+                            store.addCandidate(label, signal, value, "Form save")
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        callback.onSuccess()
+    }
+}
