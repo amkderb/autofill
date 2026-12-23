@@ -1,0 +1,939 @@
+package com.ace.autofill
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.KeyStore
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+object VaultCrypto {
+    private const val ALIAS = "autofill_vault_key_v1"
+    private const val PREFS = "autofill_crypto"
+    private val rnd = SecureRandom()
+
+    private fun keystoreKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore")
+        ks.load(null)
+        val existing = ks.getKey(ALIAS, null)
+        if (existing is SecretKey) return existing
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        gen.init(spec)
+        return gen.generateKey()
+    }
+
+    private fun softwareKey(ctx: Context): SecretKey {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var b64 = sp.getString("sw_key", null)
+        if (b64 == null) {
+            val raw = ByteArray(32)
+            rnd.nextBytes(raw)
+            b64 = Base64.encodeToString(raw, Base64.NO_WRAP)
+            sp.edit().putString("sw_key", b64).apply()
+        }
+        return SecretKeySpec(Base64.decode(b64, Base64.NO_WRAP), "AES")
+    }
+
+    fun encrypt(ctx: Context, plain: String): String {
+        if (plain.isEmpty()) return ""
+        return try {
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, keystoreKey())
+            val ct = c.doFinal(plain.toByteArray(Charsets.UTF_8))
+            "k:" + Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            try {
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.ENCRYPT_MODE, softwareKey(ctx))
+                val ct = c.doFinal(plain.toByteArray(Charsets.UTF_8))
+                "s:" + Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP)
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+    }
+
+    fun decrypt(ctx: Context, data: String): String {
+        if (data.isEmpty()) return ""
+        return try {
+            val parts = data.split(":", limit = 3)
+            if (parts.size != 3) return ""
+            val key: SecretKey = if (parts[0] == "k") keystoreKey() else softwareKey(ctx)
+            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+            val ct = Base64.decode(parts[2], Base64.NO_WRAP)
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            String(c.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+}
+
+class VaultStore private constructor(context: Context) {
+    val app: Context = context.applicationContext
+    val main = Handler(Looper.getMainLooper())
+
+    val profiles = mutableStateListOf<Profile>()
+    val fields = mutableStateListOf<FillField>()
+    val candidates = mutableStateListOf<Candidate>()
+    val log = mutableStateListOf<LogEntry>()
+    val eggsFound = mutableStateMapOf<String, Long>()
+
+    var unlocked by mutableStateOf(false)
+    var hasVault by mutableStateOf(false)
+    var activeProfileId by mutableStateOf("")
+    var lastMsg by mutableStateOf("")
+    var freshFieldId by mutableStateOf<String?>(null)
+    var rev by mutableStateOf(0)
+    var confettiTick by mutableStateOf(0)
+    var eggFxTitle by mutableStateOf("")
+    var eggFxSub by mutableStateOf("")
+    var eggFxTick by mutableStateOf(0)
+
+    var pinHash: String = ""
+    var pinSalt: String = ""
+    var recHash: String = ""
+    var recSalt: String = ""
+
+    var autofillOn by mutableStateOf(true)
+    var learnOn by mutableStateOf(false)
+    var lockOnLeave by mutableStateOf(true)
+    var biometricOn by mutableStateOf(false)
+    var feedbackOn by mutableStateOf(true)
+
+    var lastSelfCopy: String = ""
+    var lastSelfCopyAt: Long = 0L
+
+    private val counters = mutableMapOf<String, Int>()
+    private var loading = true
+    private val token = SecureRandom()
+
+    val file: File get() = File(app.filesDir, "autofill.json")
+    val exportDir: File get() = File(app.filesDir, "export").apply { mkdirs() }
+
+    init {
+        load()
+        loading = false
+    }
+
+    companion object {
+        @Volatile
+        private var instance: VaultStore? = null
+
+        fun get(ctx: Context): VaultStore = instance ?: synchronized(this) {
+            instance ?: VaultStore(ctx).also { instance = it }
+        }
+
+        private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        private const val PBKDF2_ITER = 40_000
+    }
+
+    // ---------- persistence ----------
+
+    private fun load() {
+        try {
+            if (!file.exists()) return
+            val root = JSONObject(file.readText())
+            hasVault = root.optBoolean("hasVault", false)
+            val sec = root.optJSONObject("security")
+            if (sec != null) {
+                pinHash = sec.optString("pinHash", "")
+                pinSalt = sec.optString("pinSalt", "")
+                recHash = sec.optString("recHash", "")
+                recSalt = sec.optString("recSalt", "")
+            }
+            val st = root.optJSONObject("settings")
+            if (st != null) {
+                autofillOn = st.optBoolean("autofillOn", true)
+                learnOn = st.optBoolean("learnOn", false)
+                lockOnLeave = st.optBoolean("lockOnLeave", true)
+                biometricOn = st.optBoolean("biometricOn", false)
+                feedbackOn = st.optBoolean("feedbackOn", true)
+            }
+            activeProfileId = root.optString("activeProfileId", "")
+            val pr = root.optJSONArray("profiles")
+            if (pr != null) {
+                for (i in 0 until pr.length()) profiles.add(Profile.fromJson(pr.getJSONObject(i)))
+            }
+            val fl = root.optJSONArray("fields")
+            if (fl != null) {
+                for (i in 0 until fl.length()) {
+                    val o = fl.getJSONObject(i)
+                    val dec = VaultCrypto.decrypt(app, o.optString("v", ""))
+                    fields.add(FillField.fromJson(o, dec))
+                }
+            }
+            val cd = root.optJSONArray("candidates")
+            if (cd != null) {
+                for (i in 0 until cd.length()) {
+                    val o = cd.getJSONObject(i)
+                    val dec = VaultCrypto.decrypt(app, o.optString("v", ""))
+                    candidates.add(Candidate.fromJson(o, dec))
+                }
+            }
+            val lg = root.optJSONArray("activity")
+            if (lg != null) {
+                for (i in 0 until lg.length()) {
+                    val o = lg.getJSONObject(i)
+                    log.add(LogEntry(o.optLong("at"), o.optString("action"), o.optString("title")))
+                }
+            }
+            val eg = root.optJSONObject("eggs")
+            if (eg != null) for (k in eg.keys()) eggsFound[k] = eg.optLong(k)
+            val cn = root.optJSONObject("counters")
+            if (cn != null) for (k in cn.keys()) counters[k] = cn.optInt(k)
+            if (profiles.isNotEmpty() && profiles.none { it.id == activeProfileId }) activeProfileId = profiles[0].id
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun save() {
+        try {
+            val root = JSONObject()
+            root.put("hasVault", hasVault)
+            val sec = JSONObject()
+            sec.put("pinHash", pinHash)
+            sec.put("pinSalt", pinSalt)
+            sec.put("recHash", recHash)
+            sec.put("recSalt", recSalt)
+            root.put("security", sec)
+            val st = JSONObject()
+            st.put("autofillOn", autofillOn)
+            st.put("learnOn", learnOn)
+            st.put("lockOnLeave", lockOnLeave)
+            st.put("biometricOn", biometricOn)
+            st.put("feedbackOn", feedbackOn)
+            root.put("settings", st)
+            root.put("activeProfileId", activeProfileId)
+            val pr = JSONArray()
+            for (p in profiles) pr.put(p.toJson())
+            root.put("profiles", pr)
+            val fl = JSONArray()
+            for (f in fields) fl.put(f.toJson(VaultCrypto.encrypt(app, f.value)))
+            root.put("fields", fl)
+            val cd = JSONArray()
+            for (c in candidates) cd.put(c.toJson(VaultCrypto.encrypt(app, c.value)))
+            root.put("candidates", cd)
+            val lg = JSONArray()
+            for (e in log.take(200)) lg.put(JSONObject().put("at", e.at).put("action", e.action).put("title", e.title))
+            root.put("activity", lg)
+            val eg = JSONObject()
+            for ((k, v) in eggsFound) eg.put(k, v)
+            root.put("eggs", eg)
+            val cn = JSONObject()
+            for ((k, v) in counters) cn.put(k, v)
+            root.put("counters", cn)
+            val tmp = File(app.filesDir, "autofill.json.tmp")
+            tmp.writeText(root.toString())
+            tmp.renameTo(file)
+        } catch (_: Throwable) {
+        }
+        rev += 1
+    }
+
+    private fun addLog(action: String, title: String) {
+        log.add(0, LogEntry(System.currentTimeMillis(), action, title))
+        while (log.size > 200) log.removeAt(log.size - 1)
+    }
+
+    // ---------- security ----------
+
+    private fun hash(salt: String, value: String): String = VaultUtil.sha256(salt + ":" + value)
+
+    private fun newSalt(): String {
+        val b = ByteArray(16)
+        token.nextBytes(b)
+        return b.joinToString("") { "%02x".format(it) }
+    }
+
+    fun newRecoveryCode(): String {
+        val sb = StringBuilder()
+        for (g in 0 until 4) {
+            if (g > 0) sb.append('-')
+            for (i in 0 until 4) sb.append(ALPHABET[token.nextInt(ALPHABET.length)])
+        }
+        return sb.toString()
+    }
+
+    private fun normRecovery(code: String): String = code.uppercase().filter { it.isLetterOrDigit() }
+
+    private fun seedProfile(name: String, colorIdx: Int): Profile {
+        val p = Profile(UUID.randomUUID().toString(), name, colorIdx)
+        profiles.add(p)
+        seedBuiltins(p.id)
+        return p
+    }
+
+    private fun seedBuiltins(profileId: String) {
+        for (k in FieldKind.values()) {
+            fields.add(
+                FillField(
+                    id = UUID.randomUUID().toString(),
+                    profileId = profileId,
+                    key = k.key,
+                    label = k.label,
+                    value = "",
+                    group = k.group,
+                    colorIdx = k.colorIdx,
+                    sensitive = k.sensitive,
+                    builtin = true
+                )
+            )
+        }
+    }
+
+    fun createVault(pin: String): String {
+        pinSalt = newSalt()
+        pinHash = hash(pinSalt, pin)
+        val rec = newRecoveryCode()
+        recSalt = newSalt()
+        recHash = hash(recSalt, normRecovery(rec))
+        hasVault = true
+        unlocked = true
+        profiles.clear()
+        fields.clear()
+        candidates.clear()
+        val personal = seedProfile("Personal", 1)
+        seedProfile("School", 2)
+        activeProfileId = personal.id
+        save()
+        return rec
+    }
+
+    fun unlockWithPin(pin: String): Boolean {
+        if (pinHash.isNotEmpty() && hash(pinSalt, pin) == pinHash) {
+            unlocked = true
+            val n = incCounter("unlock")
+            if (n >= 5) awardEgg("unlock_5")
+            save()
+            return true
+        }
+        return false
+    }
+
+    fun unlockWithBiometric(): Boolean {
+        if (!biometricOn) return false
+        unlocked = true
+        val n = incCounter("unlock")
+        if (n >= 5) awardEgg("unlock_5")
+        save()
+        return true
+    }
+
+    fun verifyRecovery(code: String): Boolean = recHash.isNotEmpty() && hash(recSalt, normRecovery(code)) == recHash
+
+    fun resetPinWithRecovery(code: String, newPin: String): Boolean {
+        if (!verifyRecovery(code)) return false
+        pinSalt = newSalt()
+        pinHash = hash(pinSalt, newPin)
+        save()
+        return true
+    }
+
+    fun changePin(old: String, newPin: String): Boolean {
+        if (pinHash.isNotEmpty() && hash(pinSalt, old) != pinHash) return false
+        pinSalt = newSalt()
+        pinHash = hash(pinSalt, newPin)
+        save()
+        return true
+    }
+
+    fun lock() {
+        val was = unlocked
+        unlocked = false
+        if (was) {
+            val n = incCounter("lock")
+            if (n >= 3) awardEgg("lock_3")
+        }
+        rev += 1
+    }
+
+    // ---------- settings ----------
+
+    fun setAutofill(on: Boolean) {
+        autofillOn = on
+        save()
+        awardEgg(if (on) "autofill_on" else "autofill_off")
+    }
+
+    fun setLearn(on: Boolean) {
+        learnOn = on
+        save()
+        if (on) awardEgg("learn_toggle")
+    }
+
+    fun setLockOnLeave(on: Boolean) { lockOnLeave = on; save() }
+
+    fun setBiometric(on: Boolean) {
+        biometricOn = on
+        save()
+        if (on) awardEgg("bio_on")
+    }
+
+    fun setFeedback(on: Boolean) { feedbackOn = on; save() }
+
+    fun feedback(strong: Boolean = false) {
+        if (!feedbackOn) return
+        try {
+            val v = app.getSystemService(Vibrator::class.java)
+            if (v != null && v.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createOneShot(if (strong) 45 else 18, VibrationEffect.DEFAULT_AMPLITUDE))
+                else @Suppress("DEPRECATION") v.vibrate(if (strong) 45 else 18)
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val t = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55)
+            t.startTone(if (strong) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP, 70)
+            main.postDelayed({ try { t.release() } catch (_: Throwable) {} }, 300)
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ---------- profiles ----------
+
+    fun activeProfile(): Profile? = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+
+    fun switchProfile(id: String) {
+        if (id == activeProfileId) return
+        val p = profiles.firstOrNull { it.id == id } ?: return
+        activeProfileId = id
+        val n = incCounter("switch")
+        if (n >= 1) awardEgg("profile_switch")
+        if (n >= 5) awardEgg("switch_5")
+        if (n >= 10) awardEgg("switch_10")
+        addLog("SWITCHED", p.name)
+        save()
+        lastMsg = "Switched to ${p.name}"
+    }
+
+    fun addProfile(name: String, colorIdx: Int): Profile? {
+        val n = name.trim()
+        if (n.isBlank()) { lastMsg = "Type a profile name"; return null }
+        if (profiles.any { it.name.equals(n, true) }) { lastMsg = "That profile already exists"; return null }
+        val p = seedProfile(n, colorIdx)
+        if (profiles.size >= 3) awardEgg("profile_3")
+        if (profiles.size >= 5) awardEgg("profile_5")
+        addLog("PROFILE ADDED", n)
+        save()
+        awardEgg("first_profile")
+        lastMsg = "Profile added: $n"
+        return p
+    }
+
+    fun renameProfile(id: String, name: String) {
+        val p = profiles.firstOrNull { it.id == id } ?: return
+        val n = name.trim()
+        if (n.isBlank()) { lastMsg = "Type a profile name"; return }
+        if (profiles.any { it.id != id && it.name.equals(n, true) }) { lastMsg = "That profile already exists"; return }
+        p.name = n
+        save()
+        awardEgg("profile_rename")
+        lastMsg = "Renamed to $n"
+    }
+
+    fun setProfileColor(id: String, colorIdx: Int) {
+        val p = profiles.firstOrNull { it.id == id } ?: return
+        p.colorIdx = colorIdx
+        save()
+        awardEgg("profile_color")
+    }
+
+    fun deleteProfile(id: String): Boolean {
+        if (profiles.size <= 1) { lastMsg = "Keep at least one profile"; return false }
+        val p = profiles.firstOrNull { it.id == id } ?: return false
+        profiles.remove(p)
+        fields.removeAll { it.profileId == id }
+        if (activeProfileId == id) activeProfileId = profiles.first().id
+        addLog("PROFILE DELETED", p.name)
+        save()
+        awardEgg("profile_delete")
+        lastMsg = "Profile deleted"
+        return true
+    }
+
+    // ---------- fields ----------
+
+    fun fieldsOf(profileId: String): List<FillField> = fields.filter { it.profileId == profileId }
+
+    fun filledOf(profileId: String): List<FillField> = fields.filter { it.profileId == profileId && it.isFilled() }
+
+    fun findField(id: String): FillField? = fields.firstOrNull { it.id == id }
+
+    fun filledCount(profileId: String): Int = filledOf(profileId).size
+
+    fun builtinCount(profileId: String): Int = fields.count { it.profileId == profileId && it.builtin }
+
+    private fun checkValueEggs(profileId: String) {
+        val n = filledCount(profileId)
+        val total = builtinCount(profileId)
+        if (n >= 1) awardEgg("first_value")
+        if (n >= 5) awardEgg("value_5")
+        if (n >= 10) awardEgg("value_10")
+        if (total > 0 && n >= total) awardEgg("value_all_15")
+    }
+
+    fun setFieldValue(id: String, raw: String): Boolean {
+        val f = findField(id) ?: return false
+        f.value = raw.trim()
+        save()
+        if (f.value.isNotBlank()) {
+            checkValueEggs(f.profileId)
+            addLog("SAVED", f.label)
+            lastMsg = "Saved ${f.label}"
+            feedback(false)
+        } else {
+            lastMsg = "${f.label} cleared"
+        }
+        return true
+    }
+
+    fun clearFieldValue(id: String) {
+        val f = findField(id) ?: return
+        if (f.builtin) {
+            f.value = ""
+            addLog("CLEARED", f.label)
+            lastMsg = "${f.label} cleared"
+        } else {
+            fields.remove(f)
+            if (freshFieldId == id) freshFieldId = null
+            addLog("DELETED", f.label)
+            lastMsg = "Field deleted"
+        }
+        awardEgg("first_delete")
+        save()
+    }
+
+    fun addCustomField(profileId: String, label: String, value: String, group: String, matchWords: String, sensitive: Boolean, colorIdx: Int): FillField? {
+        val l = label.trim()
+        if (l.isBlank()) { lastMsg = "Type a field name"; return null }
+        val f = FillField(
+            id = UUID.randomUUID().toString(),
+            profileId = profileId,
+            key = "custom",
+            label = l,
+            value = value.trim(),
+            group = group,
+            colorIdx = colorIdx,
+            sensitive = sensitive,
+            matchWords = matchWords.trim(),
+            builtin = false
+        )
+        fields.add(f)
+        freshFieldId = f.id
+        val n = incCounter("custom")
+        awardEgg("first_custom")
+        if (n >= 3) awardEgg("custom_3")
+        if (n >= 5) awardEgg("custom_5")
+        if (f.value.isNotBlank()) checkValueEggs(profileId)
+        addLog("CUSTOM ADDED", l)
+        save()
+        lastMsg = "Field added: $l"
+        return f
+    }
+
+    fun updateCustomField(id: String, label: String, group: String, matchWords: String, colorIdx: Int) {
+        val f = findField(id) ?: return
+        if (f.builtin) return
+        if (label.trim().isNotBlank()) f.label = label.trim()
+        f.group = group
+        f.matchWords = matchWords.trim()
+        f.colorIdx = colorIdx
+        save()
+        lastMsg = "Field updated"
+    }
+
+    fun toggleSensitive(id: String) {
+        val f = findField(id) ?: return
+        f.sensitive = !f.sensitive
+        if (f.sensitive) awardEgg("sensitive_on")
+        save()
+        lastMsg = if (f.sensitive) "Marked sensitive - masked in lists and share card" else "No longer masked"
+    }
+
+    fun recordFieldOpen(id: String) {
+        val n = incCounter("open_$id")
+        if (n >= 3) awardEgg("open_3")
+        if (n >= 5) awardEgg("open_5")
+    }
+
+    fun copyField(id: String): Boolean {
+        val f = findField(id) ?: return false
+        if (f.value.isBlank()) { lastMsg = "${f.label} is empty"; return false }
+        return try {
+            val cm = app.getSystemService(ClipboardManager::class.java)
+            cm.setPrimaryClip(ClipData.newPlainText("AutoFill", f.value))
+            lastSelfCopy = f.value
+            lastSelfCopyAt = System.currentTimeMillis()
+            f.useCount += 1
+            f.lastUsedAt = System.currentTimeMillis()
+            addLog("COPIED", f.label)
+            val n = incCounter("copy")
+            awardEgg("first_copy")
+            if (n >= 10) awardEgg("copy_10")
+            if (n >= 28) awardEgg("copy_28")
+            if (n >= 50) awardEgg("copy_50")
+            save()
+            lastMsg = "${f.label} copied"
+            feedback(false)
+            true
+        } catch (_: Throwable) {
+            lastMsg = "Couldn't copy"
+            false
+        }
+    }
+
+    // ---------- learned candidates ----------
+
+    fun addCandidate(label: String, signal: String, value: String, source: String = "Typed") {
+        val v = value.trim()
+        if (v.isBlank() || v.length > 120) return
+        if (fields.any { it.isFilled() && it.value == v }) return
+        if (candidates.any { it.value == v }) return
+        val lbl = if (label.isNotBlank()) label else VaultUtil.guessLabel(signal)
+        candidates.add(0, Candidate(UUID.randomUUID().toString(), lbl, v, signal, source))
+        while (candidates.size > 10) candidates.removeAt(candidates.size - 1)
+        awardEgg("first_learn")
+        addLog("LEARNED", lbl)
+        save()
+    }
+
+    fun acceptCandidate(id: String): Boolean {
+        val c = candidates.firstOrNull { it.id == id } ?: return false
+        val pid = activeProfileId.ifBlank { profiles.firstOrNull()?.id ?: return false }
+        val key = VaultUtil.guessKey(c.signal + " " + c.label, c.value)
+        val builtin = fields.firstOrNull { it.profileId == pid && it.builtin && it.key == key }
+        if (builtin != null && builtin.value.isBlank()) {
+            builtin.value = c.value
+            addLog("LEARNED SAVED", builtin.label)
+        } else {
+            val words = c.signal.lowercase().split(Regex("[^a-z]+")).filter { it.length >= 3 }.take(4).joinToString(",")
+            fields.add(
+                FillField(
+                    id = UUID.randomUUID().toString(),
+                    profileId = pid,
+                    key = "custom",
+                    label = c.label,
+                    value = c.value,
+                    group = "Custom",
+                    colorIdx = C.AppColors.indices.random(),
+                    sensitive = false,
+                    matchWords = words,
+                    builtin = false
+                )
+            )
+            addLog("LEARNED SAVED", c.label)
+        }
+        candidates.remove(c)
+        val n = incCounter("learn_saved")
+        awardEgg("learn_saved")
+        if (n >= 5) awardEgg("learn_5_saved")
+        checkValueEggs(pid)
+        save()
+        lastMsg = "Saved to ${activeProfile()?.name ?: "vault"}"
+        return true
+    }
+
+    fun ignoreCandidate(id: String) {
+        val c = candidates.firstOrNull { it.id == id } ?: return
+        candidates.remove(c)
+        save()
+        awardEgg("learn_ignored")
+        lastMsg = "Ignored"
+    }
+
+    fun acceptAllCandidates(): Int {
+        val ids = candidates.map { it.id }
+        var n = 0
+        for (id in ids) if (acceptCandidate(id)) n += 1
+        return n
+    }
+
+    fun clearCandidates() {
+        candidates.clear()
+        save()
+        awardEgg("learn_clear")
+        lastMsg = "Learned list cleared"
+    }
+
+    // ---------- redacted share ----------
+
+    fun redactedCard(): String {
+        val p = activeProfile() ?: return "AutoFill · no profile"
+        val sb = StringBuilder()
+        sb.append("AUTOFILL CARD (REDACTED)\n")
+        sb.append("Profile: ${p.name}\n")
+        val filled = filledOf(p.id)
+        if (filled.isEmpty()) {
+            sb.append("(no details saved yet)\n")
+        } else {
+            for (f in filled) {
+                sb.append("• ${f.label}: ${FieldMatcher.maskValue(f.key, f.value)}\n")
+            }
+        }
+        sb.append("${filled.size} detail(s), values redacted for sharing")
+        return sb.toString()
+    }
+
+    fun copyText(label: String, text: String) {
+        try {
+            val cm = app.getSystemService(ClipboardManager::class.java)
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            lastSelfCopy = text
+            lastSelfCopyAt = System.currentTimeMillis()
+        } catch (_: Throwable) {
+        }
+    }
+
+    // ---------- autofill service callbacks ----------
+
+    fun recordFill(profileName: String, keys: List<String>, packageName: String) {
+        val n = incCounter("fill")
+        addLog("FILLED", "$profileName · ${keys.size} field(s)")
+        val p = profiles.firstOrNull { it.name == profileName }
+        if (p != null) {
+            for (f in fields) {
+                if (f.profileId == p.id && f.key in keys) {
+                    f.useCount += 1
+                    f.lastUsedAt = System.currentTimeMillis()
+                }
+            }
+        }
+        if (n >= 1) awardEgg("first_fill")
+        if (n >= 10) awardEgg("fill_10")
+        save()
+    }
+
+    // ---------- misc actions ----------
+
+    fun clearAllFields() {
+        fields.removeAll { !it.builtin }
+        for (f in fields) if (f.builtin) f.value = ""
+        candidates.clear()
+        freshFieldId = null
+        addLog("CLEARED ALL", "vault")
+        save()
+        awardEgg("clear_all")
+        lastMsg = "All fields cleared"
+    }
+
+    fun clearLog() {
+        log.clear()
+        save()
+        awardEgg("log_cleared")
+        lastMsg = "Activity log cleared"
+    }
+
+    // ---------- backup ----------
+
+    private fun deriveKey(pass: String, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(pass.toCharArray(), salt, PBKDF2_ITER, 256)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    }
+
+    fun exportBackup(password: String): String? {
+        return try {
+            val root = JSONObject()
+            root.put("app", "autofill")
+            root.put("version", 1)
+            root.put("createdAt", System.currentTimeMillis())
+            val pr = JSONArray()
+            for (p in profiles) pr.put(p.toJson())
+            root.put("profiles", pr)
+            root.put("activeProfileId", activeProfileId)
+            val fl = JSONArray()
+            for (f in fields) {
+                val o = JSONObject()
+                o.put("id", f.id)
+                o.put("profileId", f.profileId)
+                o.put("key", f.key)
+                o.put("label", f.label)
+                o.put("value", f.value)
+                o.put("group", f.group)
+                o.put("colorIdx", f.colorIdx)
+                o.put("sensitive", f.sensitive)
+                o.put("matchWords", f.matchWords)
+                o.put("builtin", f.builtin)
+                o.put("createdAt", f.createdAt)
+                o.put("useCount", f.useCount)
+                fl.put(o)
+            }
+            root.put("fields", fl)
+            val plain = root.toString().toByteArray(Charsets.UTF_8)
+            val salt = ByteArray(16).also { token.nextBytes(it) }
+            val iv = ByteArray(12).also { token.nextBytes(it) }
+            val key = deriveKey(password, salt)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+            val ct = cipher.doFinal(plain)
+            val out = JSONObject()
+            out.put("app", "autofill")
+            out.put("version", 1)
+            out.put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            out.put("iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+            out.put("ct", Base64.encodeToString(ct, Base64.NO_WRAP))
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val f = File(exportDir, "autofill-backup-$stamp.afill")
+            f.writeText(out.toString())
+            awardEgg("export_1")
+            f.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun importBackup(raw: String, password: String): Int? {
+        return try {
+            val outer = JSONObject(raw)
+            if (outer.optString("app") != "autofill") return null
+            val salt = Base64.decode(outer.getString("salt"), Base64.NO_WRAP)
+            val iv = Base64.decode(outer.getString("iv"), Base64.NO_WRAP)
+            val ct = Base64.decode(outer.getString("ct"), Base64.NO_WRAP)
+            val key = deriveKey(password, salt)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+            val plain = String(cipher.doFinal(ct), Charsets.UTF_8)
+            val inner = JSONObject(plain)
+            var count = 0
+            val pr = inner.optJSONArray("profiles")
+            if (pr != null) {
+                for (i in 0 until pr.length()) {
+                    val p = Profile.fromJson(pr.getJSONObject(i))
+                    if (profiles.none { it.id == p.id || it.name.equals(p.name, true) }) {
+                        profiles.add(p)
+                        count += 1
+                    }
+                }
+            }
+            val fl = inner.optJSONArray("fields")
+            if (fl != null) {
+                for (i in 0 until fl.length()) {
+                    val o = fl.getJSONObject(i)
+                    val f = FillField(
+                        id = o.optString("id"),
+                        profileId = o.optString("profileId"),
+                        key = o.optString("key", "custom"),
+                        label = o.optString("label", "Field"),
+                        value = o.optString("value", ""),
+                        group = o.optString("group", "Custom"),
+                        colorIdx = o.optInt("colorIdx", 0),
+                        sensitive = o.optBoolean("sensitive", false),
+                        matchWords = o.optString("matchWords", ""),
+                        builtin = o.optBoolean("builtin", false),
+                        createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                        useCount = o.optInt("useCount", 0)
+                    )
+                    val profileExists = profiles.any { it.id == f.profileId }
+                    if (!profileExists) continue
+                    val dupBuiltin = f.builtin && fields.any { it.profileId == f.profileId && it.builtin && it.key == f.key }
+                    val dupCustom = !f.builtin && fields.any { it.id == f.id || (it.profileId == f.profileId && it.label.equals(f.label, true)) }
+                    if (dupBuiltin) {
+                        val existing = fields.first { it.profileId == f.profileId && it.builtin && it.key == f.key }
+                        if (existing.value.isBlank() && f.value.isNotBlank()) existing.value = f.value
+                    } else if (!dupCustom) {
+                        fields.add(f)
+                        count += 1
+                    }
+                }
+            }
+            if (profiles.isNotEmpty() && profiles.none { it.id == activeProfileId }) activeProfileId = profiles[0].id
+            if (count > 0) awardEgg("import_1")
+            save()
+            count
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    // ---------- eggs ----------
+
+    fun incCounter(key: String): Int {
+        val n = (counters[key] ?: 0) + 1
+        counters[key] = n
+        return n
+    }
+
+    fun counter(key: String): Int = counters[key] ?: 0
+
+    fun markFilterChip(idx: Int) {
+        val mask = (counters["filter_mask"] ?: 0) or (1 shl (idx % 16))
+        counters["filter_mask"] = mask
+        var n = 0
+        for (i in 0 until 16) if ((mask shr i) and 1 == 1) n += 1
+        if (n >= 4) awardEgg("filter_4")
+    }
+
+    fun awardEgg(id: String) {
+        if (eggsFound.containsKey(id)) return
+        val egg = Eggs.byId(id) ?: return
+        eggsFound[id] = System.currentTimeMillis()
+        eggFxTitle = egg.name
+        eggFxSub = Eggs.reaction(id)
+        eggFxTick += 1
+        confettiTick += 1
+        lastMsg = "\uD83E\uDD5A ${eggsFound.size}/${Eggs.total()} eggs found"
+        feedback(true)
+        val found = eggsFound.size
+        if (found >= 3) awardEgg("egg_3_found")
+        if (found >= 10) awardEgg("egg_10_found")
+        if (found >= 28) awardEgg("egg_28_found")
+        if (found >= 50) awardEgg("egg_50_found")
+        if (found >= 100) awardEgg("egg_100_found")
+        if (eggsFound.size >= Eggs.total()) awardEgg("egg_all_found")
+        save()
+    }
+
+    fun checkDateEggs() {
+        val cal = Calendar.getInstance()
+        val month = cal.get(Calendar.MONTH) + 1
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val minute = cal.get(Calendar.MINUTE)
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        if (month == 8 && day == 28) awardEgg("date_birthday")
+        if (dow == Calendar.FRIDAY) awardEgg("date_friday")
+        if (month == 1 && day == 1) awardEgg("date_newyear")
+        if (day == 28) awardEgg("date_28")
+        if (hour in 0..4) awardEgg("date_midnight")
+        if (hour == 10 && minute == 10) awardEgg("date_1010")
+        if (hour == 3) awardEgg("date_3am")
+        if (dow == Calendar.SATURDAY) awardEgg("date_weekend")
+        if (day == 1) awardEgg("date_first_day")
+        if (month == 7) awardEgg("date_summer")
+    }
+}
