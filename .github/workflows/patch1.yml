@@ -1,0 +1,42 @@
+name: Patch 1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Patch the three files and push
+        run: |
+          python3 - <<'PY'
+def patch(path, pairs):
+    s = open(path).read()
+    for a, b in pairs:
+        assert a in s, (path, a[:60])
+        s = s.replace(a, b, 1)
+    open(path, 'w').write(s)
+
+patch('app/src/main/java/com/ace/autofill/MainActivity.kt', [
+    ('import androidx.compose.foundation.layout.fillMaxSize\n', 'import androidx.compose.foundation.layout.fillMaxSize\nimport androidx.compose.foundation.layout.fillMaxWidth\nimport androidx.compose.foundation.layout.height\n'),
+])
+patch('app/src/main/java/com/ace/autofill/OtherScreens.kt', [
+    ('if (store.addProfile(newName, newColor)) {', 'if (store.addProfile(newName, newColor) != null) {'),
+    ('putExtra(Settings.EXTRA_AUTOFILL_SERVICE, ComponentName(ctx, AutoFillService::class.java))', 'putExtra("android.provider.extra.AUTOFILL_SERVICE", ComponentName(ctx, AutoFillService::class.java))'),
+])
+patch('app/src/main/java/com/ace/autofill/Ui.kt', [
+    ('import androidx.compose.runtime.remember\n', 'import androidx.compose.runtime.remember\nimport androidx.compose.runtime.setValue\n'),
+])
+print('patched')
+PY
+          rm -f .github/workflows/patch1.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix compile errors: imports, addProfile check, autofill extra, setValue"
+          git push origin HEAD:main
