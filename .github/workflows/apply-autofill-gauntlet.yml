@@ -1,0 +1,27 @@
+name: Apply AutoFill gauntlet fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch the gauntlet script
+        run: python3 scripts/patch_gauntlet_11.py
+      - name: Check the script still parses
+        run: bash -n scripts/gauntlet.sh
+      - name: Remove the patch files
+        run: rm -f scripts/patch_gauntlet_11.py .github/workflows/apply-autofill-gauntlet.yml
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "AutoFill 1.1 gauntlet script fixes: list_top/list_nudge inside the list (works with the keyboard up), card rows checked on two dumps, work-listed args, settings buttons on scrolled dumps, 4/15 expected after the custom field [skip ci]"
+          git push origin HEAD:main
