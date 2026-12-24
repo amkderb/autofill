@@ -17,16 +17,8 @@ jobs:
           python3 - <<'PY'
           p = 'scripts/gauntlet.sh'
           s = open(p, encoding='utf-8').read()
-          old = '''list_top
-list_nudge
-tap_text "CARD NUMBER" exact || true
-sleep 2
-dump_ui 22j-card-edit'''
-          new = '''list_top
-sleep 1
-tap_scroll "CARD NUMBER" 3 || true
-sleep 2
-dump_ui 22j-card-edit'''
+          old = 'list_top\nlist_nudge\ntap_text "CARD NUMBER" exact || true\nsleep 2\ndump_ui 22j-card-edit'
+          new = 'list_top\nsleep 1\ntap_scroll "CARD NUMBER" 3 || true\nsleep 2\ndump_ui 22j-card-edit'
           assert old in s, 'card number tap block missing'
           s = s.replace(old, new, 1)
           open(p, 'w', encoding='utf-8').write(s)
