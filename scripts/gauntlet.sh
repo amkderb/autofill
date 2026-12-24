@@ -616,8 +616,8 @@ check_any "extras cardholder" "CARDHOLDER NAME" $CARD_XMLS
 check_any "extras card number" "CARD NUMBER" $CARD_XMLS
 check_any "extras card cvv" "CARD CVV" $CARD_XMLS
 list_top
-list_nudge
-tap_text "CARD NUMBER" exact || true
+sleep 1
+tap_scroll "CARD NUMBER" 3 || true
 sleep 2
 dump_ui 22j-card-edit
 check "card edit title" "CARD NUMBER" "$OUT/22j-card-edit.xml"
