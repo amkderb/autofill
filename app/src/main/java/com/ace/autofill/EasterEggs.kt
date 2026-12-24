@@ -144,7 +144,15 @@ object Eggs {
         Egg("date_3am", "3 AM Club", "Open the app at 3 in the morning"),
         Egg("date_weekend", "Weekend Egg", "Open the app on a Saturday"),
         Egg("date_first_day", "First of the Month", "Open the app on the 1st"),
-        Egg("date_summer", "Summer Egg", "Open the app in July")
+        Egg("date_summer", "Summer Egg", "Open the app in July"),
+        Egg("payment_on", "Payment Ready", "Add the card and address fields"),
+        Egg("field_pinned", "Pinned Detail", "Pin a field to the top"),
+        Egg("field_note", "Note Keeper", "Save a note on a field"),
+        Egg("field_moved", "Order Keeper", "Move a field up or down"),
+        Egg("rule_set", "App Rule Set", "Pick a rule for an app"),
+        Egg("bio_copy", "Print to Copy", "Turn on fingerprint before copying"),
+        Egg("search_all", "Cross Vault Search", "Search across every profile"),
+        Egg("log_filter", "Log Filter", "Filter the activity log")
     )
 
     val funLines = listOf(

@@ -346,18 +346,31 @@ check "main group all" "ALL" "$OUT/06-main.xml"
 # these two sit below the fold of the full 15-field list; the short filtered list shows them (checked on 15-empty-search)
 check "main full name row" "FULL NAME" "$OUT/06-main.xml"
 check "main tap to add" "Tap to add" "$OUT/06-main.xml"
+check "main quest bar" "QUEST · DETAILS READY" "$OUT/06-main.xml"
 
 # ---------- 2. fill built-in fields ----------
+scroll_top
+sleep 1
 tap_scroll "FULL NAME" 4 || true
 sleep 2
 shot 07-field 1
 dump_ui 07-field
+scroll_down
+sleep 1
+dump_ui 07b-field
+scroll_top
+sleep 1
 check "field title" "FULL NAME" "$OUT/07-field.xml"
 check "field save button" "SAVE VALUE" "$OUT/07-field.xml"
 check "field copy button" "COPY VALUE" "$OUT/07-field.xml"
 check "field clear button" "CLEAR VALUE" "$OUT/07-field.xml"
 check "field mask row" "Mask this field" "$OUT/07-field.xml"
-check "field usage" "USAGE" "$OUT/07-field.xml"
+check_any "field usage" "USAGE" "$OUT/07-field.xml" "$OUT/07b-field.xml"
+check_any "field pin button" "PIN TO TOP" "$OUT/07-field.xml" "$OUT/07b-field.xml"
+check_any "field move buttons" "MOVE UP" "$OUT/07-field.xml" "$OUT/07b-field.xml"
+check_any "field note button" "SAVE NOTE" "$OUT/07-field.xml" "$OUT/07b-field.xml"
+scroll_top
+sleep 1
 type_in_field "Field value" "Ahmed%sMohamed" 4
 sleep 1
 scroll_top
@@ -418,6 +431,31 @@ dump_ui 12-masked-list
 check "masked value in list" "Ah•••d" "$OUT/12-masked-list.xml"
 check_not "full value hidden in list" "Ahmed Mohamed" "$OUT/12-masked-list.xml"
 check "masked badge" "MASKED" "$OUT/12-masked-list.xml"
+
+# ---------- 3b. pin, move, note ----------
+tap_scroll "FULL NAME" 4 || true
+sleep 2
+tap_scroll "PIN TO TOP" 4 || true
+sleep 0.4
+dump_ui 12b-pinned
+check "pinned banner" "Full name pinned to top" "$OUT/12b-pinned.xml"
+tap_scroll "MOVE UP" 3 || true
+sleep 0.4
+dump_ui 12c-moved
+check "moved banner" "Moved Full name up" "$OUT/12c-moved.xml"
+type_in_field "Field note" "Primary%sname%sforms" 3
+sleep 1
+scroll_top
+sleep 1
+tap_scroll "SAVE NOTE" 4 || true
+sleep 0.4
+dump_ui 12d-note
+check "note saved banner" "Note saved" "$OUT/12d-note.xml"
+tap_text "← BACK" exact || true
+sleep 2
+dump_ui 12e-pinned-list
+check "pinned section shown" "PINNED" "$OUT/12e-pinned-list.xml"
+check "pinned value still masked" "Ah•••d" "$OUT/12e-pinned-list.xml"
 
 # ---------- 4. search + egg + group filter ----------
 scroll_top
@@ -487,7 +525,7 @@ type_in_field "New profile name" "Work" 3
 sleep 1
 scroll_top
 sleep 1
-tap_scroll "ADD PROFILE" 4 || true
+tap_scroll "ADD PROFILE" 6 || true
 sleep 2
 dump_ui 20-profile-added
 check "profile added banner" "Profile added: Work" "$OUT/20-profile-added.xml"
@@ -495,7 +533,10 @@ check "profile count 3" "3 PROFILE(S)" "$OUT/20-profile-added.xml"
 scroll_down
 sleep 1
 dump_ui 20b-profile-added
-check "work listed" "WORK" "$OUT/20b-profile-added.xml"
+scroll_down
+sleep 1
+dump_ui 20c-profile-added
+check_any "work listed" "WORK" "$OUT/20b-profile-added.xml $OUT/20c-profile-added.xml"
 
 # ---------- 7. add custom field ----------
 tap_text "FIELDS" exact || true
@@ -522,14 +563,54 @@ dump_ui 22-custom-added
 check "custom added banner" "Field added: Passport" "$OUT/22-custom-added.xml"
 scroll_top
 sleep 1
-for i in b c d e; do
+for i in b c d e f g; do
   scroll_down
   sleep 1
   dump_ui "22$i-custom-added"
 done
-CUST_XMLS="$OUT/22b-custom-added.xml $OUT/22c-custom-added.xml $OUT/22d-custom-added.xml $OUT/22e-custom-added.xml"
+CUST_XMLS="$OUT/22b-custom-added.xml $OUT/22c-custom-added.xml $OUT/22d-custom-added.xml $OUT/22e-custom-added.xml $OUT/22f-custom-added.xml $OUT/22g-custom-added.xml"
 check_any "custom field listed" "PASSPORT" $CUST_XMLS
 check_any "custom value listed" "A12345678" $CUST_XMLS
+check_any "backup reminder shown" "BACKUP REMINDER" $CUST_XMLS
+
+# ---------- 7b. optional card & address fields ----------
+scroll_top
+sleep 1
+tap_scroll "＋ ADD CARD & ADDRESS FIELDS" 16 || true
+sleep 0.4
+dump_ui 22h-extras
+check "extras added banner" "Added 9 card" "$OUT/22h-extras.xml"
+scroll_top
+sleep 1
+type_in_field "Search fields" "card" 3
+sleep 1.5
+scroll_top
+sleep 1
+dump_ui 22i-extras-card
+check "extras cardholder" "CARDHOLDER NAME" "$OUT/22i-extras-card.xml"
+check "extras card number" "CARD NUMBER" "$OUT/22i-extras-card.xml"
+check "extras card cvv" "CARD CVV" "$OUT/22i-extras-card.xml"
+tap_text "CARD NUMBER" exact || true
+sleep 2
+dump_ui 22j-card-edit
+check "card edit title" "CARD NUMBER" "$OUT/22j-card-edit.xml"
+type_in_field "Field value" "4111111111111234" 4
+sleep 1
+scroll_top
+sleep 1
+tap_scroll "SAVE VALUE" 6 || true
+sleep 0.4
+dump_ui 22k-card-saved
+check "card saved banner" "Saved Card number" "$OUT/22k-card-saved.xml"
+type_in_field "Search fields" "card" 3
+sleep 1.5
+scroll_top
+sleep 1
+dump_ui 22l-card-search
+check "card masked in list" "•••• 1234" "$OUT/22l-card-search.xml"
+check "core count unchanged by extras" "3 / 15 FILLED" "$OUT/22l-card-search.xml"
+tap_text "CLEAR" exact || true
+sleep 1
 
 # ---------- 8. ask pally redacted card ----------
 scroll_top
@@ -564,6 +645,16 @@ check "activity saved entry" "SAVED" "$OUT/25-activity.xml"
 check "activity switched entry" "SWITCHED" "$OUT/25-activity.xml"
 check "activity profile added entry" "PROFILE ADDED" "$OUT/25-activity.xml"
 check "activity custom added entry" "CUSTOM ADDED" "$OUT/25-activity.xml"
+tap_text "FILLED" exact || true
+sleep 1.5
+dump_ui 25b-activity-filled
+check "log filter empty" "NO MATCHING EVENTS" "$OUT/25b-activity-filled.xml"
+tap_text "COPIED" exact || true
+sleep 1.5
+dump_ui 25c-activity-copied
+check "log filter shows copy row" "Full name" "$OUT/25c-activity-copied.xml"
+tap_text "ALL" exact || true
+sleep 1
 
 # ---------- 10. settings ----------
 tap_text "SETTINGS" exact || true
@@ -584,23 +675,21 @@ check "settings learned button" "LEARNED (" "$OUT/26-settings.xml"
 scroll_down
 sleep 1
 dump_ui 26b-settings
-scroll_down
-sleep 1
-dump_ui 26c-settings
-scroll_down
-sleep 1
-dump_ui 26d-settings
-scroll_down
-sleep 1
-dump_ui 26e-settings
-SET_XMLS="$OUT/26-settings.xml $OUT/26b-settings.xml $OUT/26c-settings.xml $OUT/26d-settings.xml $OUT/26e-settings.xml"
+for s in c d e f g h; do
+  scroll_down
+  sleep 1
+  dump_ui "26$s-settings"
+done
+SET_XMLS="$OUT/26-settings.xml $OUT/26b-settings.xml $OUT/26c-settings.xml $OUT/26d-settings.xml $OUT/26e-settings.xml $OUT/26f-settings.xml $OUT/26g-settings.xml $OUT/26h-settings.xml"
 check_any "settings feedback toggle" "Vibration &amp; sound" $SET_XMLS
 check_any "settings share card entry" "OPEN SHARE CARD" $SET_XMLS
 check_any "settings eggs counter" "EGGS FOUND" $SET_XMLS
 check_any "settings eggs log" "EGGS LOG" $SET_XMLS
+check_any "settings app rules entry" "APP RULES (" $SET_XMLS
+check_any "settings last backup line" "Last backup:" $SET_XMLS
 check_any "settings backup entry" "ENCRYPTED BACKUP" $SET_XMLS
 check_any "settings clear all" "CLEAR ALL FIELDS" $SET_XMLS
-check_any "settings version" "AUTOFILL v1.0" $SET_XMLS
+check_any "settings version" "AUTOFILL v1.1" $SET_XMLS
 
 # toggle autofill off and on
 scroll_top
@@ -624,14 +713,30 @@ dump_ui 28-eggs
 check "eggs log header" "EGG OF THE DAY" "$OUT/28-eggs.xml"
 check "eggs log hint" "HINT:" "$OUT/28-eggs.xml"
 check "eggs log locked" "???" "$OUT/28-eggs.xml"
-check "eggs log count" "/139" "$OUT/28-eggs.xml"
+check "eggs log count" "/147" "$OUT/28-eggs.xml"
+tap_text "← BACK" exact || true
+sleep 2
+
+# app rules screen
+scroll_top
+sleep 1
+for _i in 1 2 3 4 5 6 7; do
+  if tap_text "APP RULES (" contains; then break; fi
+  scroll_down
+  sleep 1
+done
+sleep 2
+dump_ui 28b-apprules
+check "app rules title" "APP RULES" "$OUT/28b-apprules.xml"
+check "app rules empty state" "NO APPS SEEN YET" "$OUT/28b-apprules.xml"
+check "app rules how" "HOW EACH RULE WORKS" "$OUT/28b-apprules.xml"
 tap_text "← BACK" exact || true
 sleep 2
 
 # backup
 scroll_top
 sleep 1
-tap_scroll "ENCRYPTED BACKUP" 9 || true
+tap_scroll "ENCRYPTED BACKUP" 14 || true
 sleep 2
 dump_ui 29-backup
 check "backup title" "ENCRYPTED BACKUP" "$OUT/29-backup.xml"
@@ -688,6 +793,7 @@ check_not "vault json no plain name" "Ahmed Mohamed" "$OUT/vault_json.txt"
 check_not "vault json no plain email" "amkderb@gmail.com" "$OUT/vault_json.txt"
 check_not "vault json no plain phone" "+201158161000" "$OUT/vault_json.txt"
 check_not "vault json no plain custom" "A12345678" "$OUT/vault_json.txt"
+check_not "vault json no plain card" "4111111111111234" "$OUT/vault_json.txt"
 if grep -qE '"v":"[ks]:' "$OUT/vault_json.txt"; then echo "values encrypted with iv+ct: YES" >> "$OUT/checks.txt"; else echo "values encrypted with iv+ct: NO" >> "$OUT/checks.txt"; fi
 if grep -qF '"pinHash"' "$OUT/vault_json.txt" && ! grep -qF '"123456"' "$OUT/vault_json.txt"; then echo "pin stored hashed only: YES" >> "$OUT/checks.txt"; else echo "pin stored hashed only: NO" >> "$OUT/checks.txt"; fi
 if grep -qF '"profiles"' "$OUT/vault_json.txt" && grep -qF '"Work"' "$OUT/vault_json.txt"; then echo "profiles persisted: YES" >> "$OUT/checks.txt"; else echo "profiles persisted: NO" >> "$OUT/checks.txt"; fi

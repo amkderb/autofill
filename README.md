@@ -3,13 +3,15 @@
 Every detail about you, ready to fill any form - and it always asks first. A Solo Leveling "System" themed autofill vault for Android.
 
 - Stores every detail: name (full, first, last), phone, email, school, class, birthday, home address, city, parents' names and numbers, GitHub, username, website, and any custom field you add
-- Several profiles (Personal, School, more) with one-tap switching; each profile has its own values
-- Real Android AutofillService: fills other apps and browsers after you tap the suggestion - it never types anything by itself
+- Optional card & address section per profile: street, governorate/state, postal code, country, cardholder name, card number, card expiry, CVV, IBAN (kept out of the /15 count; card number, CVV and IBAN are masked)
+- Pin fields to the top, reorder fields, per-field notes, search across every profile
+- Several profiles (Personal, School, more) with one-tap switching, 12 colours and 8 icons; each profile has its own values
+- Real Android AutofillService: fills other apps and browsers after you tap the suggestion - it never types anything by itself; recognises card and address autofill hints, and per-app rules (ask every time / quick fill / never here) in Settings
 - Learns a new field the first time you type it: the built-in save hook and optional field learner offer to save new details, you approve or ignore
 - Field classification by name, id and hint; custom fields take your own match words
-- Quick copy, search, sensitive masking, encrypted backup export/import, redacted "Ask Pally" share card
+- Quick copy, search, sensitive masking, optional fingerprint check before copying a masked value, activity log filters (all/filled/saved/copied), encrypted backup export/import with a 7-day backup reminder, redacted "Ask Pally" share card
 - PIN + fingerprint lock, instant lock when leaving, AES-256-GCM encryption at rest with an Android Keystore key, FLAG_SECURE
-- 139 hidden easter eggs with one daily hint and a log in Settings
+- 147 hidden easter eggs with one daily hint and a log in Settings
 - Phone only: no internet permission, no account, no Google Play
 
 Package `com.ace.autofill`, Kotlin + Compose Material3, minSdk 26, targetSdk 35.

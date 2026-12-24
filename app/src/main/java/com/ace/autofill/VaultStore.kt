@@ -135,6 +135,9 @@ class VaultStore private constructor(context: Context) {
     var lockOnLeave by mutableStateOf(true)
     var biometricOn by mutableStateOf(false)
     var feedbackOn by mutableStateOf(true)
+    var bioCopy by mutableStateOf(false)
+    var lastBackupAt by mutableStateOf(0L)
+    val appRules = mutableStateMapOf<String, String>()
 
     var lastSelfCopy: String = ""
     var lastSelfCopyAt: Long = 0L
@@ -184,7 +187,11 @@ class VaultStore private constructor(context: Context) {
                 lockOnLeave = st.optBoolean("lockOnLeave", true)
                 biometricOn = st.optBoolean("biometricOn", false)
                 feedbackOn = st.optBoolean("feedbackOn", true)
+                bioCopy = st.optBoolean("bioCopy", false)
+                lastBackupAt = st.optLong("lastBackupAt", 0L)
             }
+            val ar = root.optJSONObject("appRules")
+            if (ar != null) for (k in ar.keys()) appRules[k] = ar.optString(k, "ASK")
             activeProfileId = root.optString("activeProfileId", "")
             val pr = root.optJSONArray("profiles")
             if (pr != null) {
@@ -210,7 +217,7 @@ class VaultStore private constructor(context: Context) {
             if (lg != null) {
                 for (i in 0 until lg.length()) {
                     val o = lg.getJSONObject(i)
-                    log.add(LogEntry(o.optLong("at"), o.optString("action"), o.optString("title")))
+                    log.add(LogEntry(o.optLong("at"), o.optString("action"), o.optString("title"), o.optString("pkg", "")))
                 }
             }
             val eg = root.optJSONObject("eggs")
@@ -238,7 +245,12 @@ class VaultStore private constructor(context: Context) {
             st.put("lockOnLeave", lockOnLeave)
             st.put("biometricOn", biometricOn)
             st.put("feedbackOn", feedbackOn)
+            st.put("bioCopy", bioCopy)
+            st.put("lastBackupAt", lastBackupAt)
             root.put("settings", st)
+            val ar = JSONObject()
+            for ((k, v) in appRules) ar.put(k, v)
+            root.put("appRules", ar)
             root.put("activeProfileId", activeProfileId)
             val pr = JSONArray()
             for (p in profiles) pr.put(p.toJson())
@@ -250,7 +262,7 @@ class VaultStore private constructor(context: Context) {
             for (c in candidates) cd.put(c.toJson(VaultCrypto.encrypt(app, c.value)))
             root.put("candidates", cd)
             val lg = JSONArray()
-            for (e in log.take(200)) lg.put(JSONObject().put("at", e.at).put("action", e.action).put("title", e.title))
+            for (e in log.take(200)) lg.put(JSONObject().put("at", e.at).put("action", e.action).put("title", e.title).put("pkg", e.pkg))
             root.put("activity", lg)
             val eg = JSONObject()
             for ((k, v) in eggsFound) eg.put(k, v)
@@ -266,8 +278,8 @@ class VaultStore private constructor(context: Context) {
         rev += 1
     }
 
-    private fun addLog(action: String, title: String) {
-        log.add(0, LogEntry(System.currentTimeMillis(), action, title))
+    private fun addLog(action: String, title: String, pkg: String = "") {
+        log.add(0, LogEntry(System.currentTimeMillis(), action, title, pkg))
         while (log.size > 200) log.removeAt(log.size - 1)
     }
 
@@ -292,8 +304,8 @@ class VaultStore private constructor(context: Context) {
 
     private fun normRecovery(code: String): String = code.uppercase().filter { it.isLetterOrDigit() }
 
-    private fun seedProfile(name: String, colorIdx: Int): Profile {
-        val p = Profile(UUID.randomUUID().toString(), name, colorIdx)
+    private fun seedProfile(name: String, colorIdx: Int, icon: String = "◆"): Profile {
+        val p = Profile(UUID.randomUUID().toString(), name, colorIdx, System.currentTimeMillis(), icon)
         profiles.add(p)
         seedBuiltins(p.id)
         return p
@@ -301,6 +313,7 @@ class VaultStore private constructor(context: Context) {
 
     private fun seedBuiltins(profileId: String) {
         for (k in FieldKind.values()) {
+            if (FieldKind.isOptionalKey(k.key)) continue
             fields.add(
                 FillField(
                     id = UUID.randomUUID().toString(),
@@ -407,6 +420,55 @@ class VaultStore private constructor(context: Context) {
 
     fun setFeedback(on: Boolean) { feedbackOn = on; save() }
 
+    fun setBioCopy(on: Boolean) {
+        bioCopy = on
+        save()
+        if (on) awardEgg("bio_copy")
+    }
+
+    fun setAppRule(pkg: String, mode: String) {
+        if (pkg.isBlank()) return
+        val m = mode.uppercase()
+        if (m == "ASK") appRules.remove(pkg) else appRules[pkg] = m
+        save()
+        awardEgg("rule_set")
+        lastMsg = "${appLabel(pkg)}: ${ruleLabel(m)}"
+    }
+
+    fun appRule(pkg: String): String = appRules[pkg] ?: "ASK"
+
+    fun ruleLabel(mode: String): String = when (mode) {
+        "QUICK" -> "QUICK FILL"
+        "OFF" -> "NEVER HERE"
+        else -> "ASK EVERY TIME"
+    }
+
+    fun appLabel(pkg: String): String {
+        if (pkg.isBlank()) return "a form"
+        return try {
+            val pm = app.packageManager
+            val ai = pm.getApplicationInfo(pkg, 0)
+            pm.getApplicationLabel(ai).toString()
+        } catch (_: Throwable) {
+            pkg
+        }
+    }
+
+    fun knownAppPackages(): List<String> {
+        val out = LinkedHashSet<String>()
+        for (k in appRules.keys) out.add(k)
+        for (e in log) if (e.pkg.isNotBlank()) out.add(e.pkg)
+        for (c in candidates) if (c.pkg.isNotBlank()) out.add(c.pkg)
+        return out.toList()
+    }
+
+    fun backupDue(): Boolean {
+        if (lastBackupAt > 0 && System.currentTimeMillis() - lastBackupAt < 7L * 24 * 3600 * 1000) return false
+        var total = 0
+        for (p in profiles) total += filledOf(p.id).size
+        return total >= 3
+    }
+
     fun feedback(strong: Boolean = false) {
         if (!feedbackOn) return
         try {
@@ -442,11 +504,11 @@ class VaultStore private constructor(context: Context) {
         lastMsg = "Switched to ${p.name}"
     }
 
-    fun addProfile(name: String, colorIdx: Int): Profile? {
+    fun addProfile(name: String, colorIdx: Int, icon: String = "◆"): Profile? {
         val n = name.trim()
         if (n.isBlank()) { lastMsg = "Type a profile name"; return null }
         if (profiles.any { it.name.equals(n, true) }) { lastMsg = "That profile already exists"; return null }
-        val p = seedProfile(n, colorIdx)
+        val p = seedProfile(n, colorIdx, icon.ifBlank { "◆" })
         if (profiles.size >= 3) awardEgg("profile_3")
         if (profiles.size >= 5) awardEgg("profile_5")
         addLog("PROFILE ADDED", n)
@@ -474,6 +536,13 @@ class VaultStore private constructor(context: Context) {
         awardEgg("profile_color")
     }
 
+    fun setProfileIcon(id: String, icon: String) {
+        val p = profiles.firstOrNull { it.id == id } ?: return
+        p.icon = icon.ifBlank { "◆" }
+        save()
+        lastMsg = "${p.name} icon changed"
+    }
+
     fun deleteProfile(id: String): Boolean {
         if (profiles.size <= 1) { lastMsg = "Keep at least one profile"; return false }
         val p = profiles.firstOrNull { it.id == id } ?: return false
@@ -495,9 +564,83 @@ class VaultStore private constructor(context: Context) {
 
     fun findField(id: String): FillField? = fields.firstOrNull { it.id == id }
 
-    fun filledCount(profileId: String): Int = filledOf(profileId).size
+    fun filledCount(profileId: String): Int = fields.count { it.profileId == profileId && it.isFilled() && !it.optional }
 
-    fun builtinCount(profileId: String): Int = fields.count { it.profileId == profileId && it.builtin }
+    fun builtinCount(profileId: String): Int = fields.count { it.profileId == profileId && it.builtin && !it.optional }
+
+    fun optionalCount(profileId: String): Int = fields.count { it.profileId == profileId && it.optional }
+
+    fun optionalFilledCount(profileId: String): Int = fields.count { it.profileId == profileId && it.optional && it.isFilled() }
+
+    fun hasOptionalFields(profileId: String): Boolean = fields.any { it.profileId == profileId && it.optional }
+
+    fun addOptionalFields(profileId: String): Int {
+        var n = 0
+        for (k in FieldKind.optionalKinds()) {
+            if (fields.any { it.profileId == profileId && it.builtin && it.key == k.key }) continue
+            fields.add(
+                FillField(
+                    id = UUID.randomUUID().toString(),
+                    profileId = profileId,
+                    key = k.key,
+                    label = k.label,
+                    value = "",
+                    group = k.group,
+                    colorIdx = k.colorIdx,
+                    sensitive = k.sensitive,
+                    builtin = true,
+                    optional = true
+                )
+            )
+            n += 1
+        }
+        if (n > 0) {
+            addLog("EXTRAS ADDED", "$n card & address fields")
+            save()
+            awardEgg("payment_on")
+            lastMsg = "Added $n card & address fields"
+        } else {
+            lastMsg = "Card & address fields already added"
+        }
+        return n
+    }
+
+    fun togglePin(id: String) {
+        val f = findField(id) ?: return
+        f.pinned = !f.pinned
+        save()
+        if (f.pinned) awardEgg("field_pinned")
+        lastMsg = if (f.pinned) "${f.label} pinned to top" else "${f.label} unpinned"
+    }
+
+    fun setFieldNote(id: String, note: String) {
+        val f = findField(id) ?: return
+        f.note = note.trim().take(300)
+        save()
+        if (f.note.isNotEmpty()) awardEgg("field_note")
+        lastMsg = if (f.note.isEmpty()) "Note cleared" else "Note saved"
+    }
+
+    fun moveField(id: String, dir: Int): Boolean {
+        val f = findField(id) ?: return false
+        val idx = fields.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        var j = idx + dir
+        while (j in fields.indices && !(fields[j].profileId == f.profileId && fields[j].group == f.group)) {
+            j += dir
+        }
+        if (j !in fields.indices) {
+            lastMsg = if (dir < 0) "Already first in ${f.group}" else "Already last in ${f.group}"
+            return false
+        }
+        val other = fields[j]
+        fields[idx] = other
+        fields[j] = f
+        awardEgg("field_moved")
+        save()
+        lastMsg = "Moved ${f.label} ${if (dir < 0) "up" else "down"}"
+        return true
+    }
 
     private fun checkValueEggs(profileId: String) {
         val n = filledCount(profileId)
@@ -620,14 +763,14 @@ class VaultStore private constructor(context: Context) {
 
     // ---------- learned candidates ----------
 
-    fun addCandidate(label: String, signal: String, value: String, source: String = "Typed") {
+    fun addCandidate(label: String, signal: String, value: String, source: String = "Typed", pkg: String = "") {
         val v = value.trim()
         if (v.isBlank() || v.length > 120) return
         if (fields.any { it.isFilled() && it.value == v }) return
         if (candidates.any { it.value == v }) return
         val lbl = if (label.isNotBlank()) label else VaultUtil.guessLabel(signal)
-        candidates.add(0, Candidate(UUID.randomUUID().toString(), lbl, v, signal, source))
-        while (candidates.size > 10) candidates.removeAt(candidates.size - 1)
+        candidates.add(0, Candidate(UUID.randomUUID().toString(), lbl, v, signal, source, pkg))
+        while (candidates.size > 40) candidates.removeAt(candidates.size - 1)
         awardEgg("first_learn")
         addLog("LEARNED", lbl)
         save()
@@ -635,9 +778,9 @@ class VaultStore private constructor(context: Context) {
 
     fun acceptCandidate(id: String): Boolean {
         val c = candidates.firstOrNull { it.id == id } ?: return false
-        val pid = activeProfileId.ifBlank { profiles.firstOrNull()?.id ?: return false }
+        val profileId = activeProfileId.ifBlank { profiles.firstOrNull()?.id ?: return false }
         val key = VaultUtil.guessKey(c.signal + " " + c.label, c.value)
-        val builtin = fields.firstOrNull { it.profileId == pid && it.builtin && it.key == key }
+        val builtin = fields.firstOrNull { it.profileId == profileId && it.builtin && it.key == key }
         if (builtin != null && builtin.value.isBlank()) {
             builtin.value = c.value
             addLog("LEARNED SAVED", builtin.label)
@@ -646,7 +789,7 @@ class VaultStore private constructor(context: Context) {
             fields.add(
                 FillField(
                     id = UUID.randomUUID().toString(),
-                    profileId = pid,
+                    profileId = profileId,
                     key = "custom",
                     label = c.label,
                     value = c.value,
@@ -663,7 +806,7 @@ class VaultStore private constructor(context: Context) {
         val n = incCounter("learn_saved")
         awardEgg("learn_saved")
         if (n >= 5) awardEgg("learn_5_saved")
-        checkValueEggs(pid)
+        checkValueEggs(profileId)
         save()
         lastMsg = "Saved to ${activeProfile()?.name ?: "vault"}"
         return true
@@ -724,7 +867,8 @@ class VaultStore private constructor(context: Context) {
 
     fun recordFill(profileName: String, keys: List<String>, packageName: String) {
         val n = incCounter("fill")
-        addLog("FILLED", "$profileName · ${keys.size} field(s)")
+        val where = appLabel(packageName)
+        addLog("FILLED", "$profileName · ${keys.size} field(s) · $where", packageName)
         val p = profiles.firstOrNull { it.name == profileName }
         if (p != null) {
             for (f in fields) {
@@ -789,11 +933,17 @@ class VaultStore private constructor(context: Context) {
                 o.put("sensitive", f.sensitive)
                 o.put("matchWords", f.matchWords)
                 o.put("builtin", f.builtin)
+                o.put("optional", f.optional)
+                o.put("pinned", f.pinned)
+                o.put("note", f.note)
                 o.put("createdAt", f.createdAt)
                 o.put("useCount", f.useCount)
                 fl.put(o)
             }
             root.put("fields", fl)
+            val ar = JSONObject()
+            for ((k, v) in appRules) ar.put(k, v)
+            root.put("appRules", ar)
             val plain = root.toString().toByteArray(Charsets.UTF_8)
             val salt = ByteArray(16).also { token.nextBytes(it) }
             val iv = ByteArray(12).also { token.nextBytes(it) }
@@ -810,6 +960,8 @@ class VaultStore private constructor(context: Context) {
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
             val f = File(exportDir, "autofill-backup-$stamp.afill")
             f.writeText(out.toString())
+            lastBackupAt = System.currentTimeMillis()
+            save()
             awardEgg("export_1")
             f.absolutePath
         } catch (_: Throwable) {
@@ -856,7 +1008,10 @@ class VaultStore private constructor(context: Context) {
                         matchWords = o.optString("matchWords", ""),
                         builtin = o.optBoolean("builtin", false),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-                        useCount = o.optInt("useCount", 0)
+                        useCount = o.optInt("useCount", 0),
+                        optional = o.optBoolean("optional", false),
+                        pinned = o.optBoolean("pinned", false),
+                        note = o.optString("note", "")
                     )
                     val profileExists = profiles.any { it.id == f.profileId }
                     if (!profileExists) continue
@@ -871,6 +1026,8 @@ class VaultStore private constructor(context: Context) {
                     }
                 }
             }
+            val ar = inner.optJSONObject("appRules")
+            if (ar != null) for (k in ar.keys()) appRules[k] = ar.optString(k, "ASK")
             if (profiles.isNotEmpty() && profiles.none { it.id == activeProfileId }) activeProfileId = profiles[0].id
             if (count > 0) awardEgg("import_1")
             save()

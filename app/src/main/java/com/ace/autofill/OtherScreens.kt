@@ -49,6 +49,7 @@ fun ProfilesScreen(store: VaultStore) {
     val rev = store.rev
     var newName by remember { mutableStateOf("") }
     var newColor by remember { mutableStateOf(3) }
+    var newIcon by remember { mutableStateOf(PROFILE_ICONS[0]) }
     var editId by remember { mutableStateOf("") }
     var editName by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
@@ -66,9 +67,17 @@ fun ProfilesScreen(store: VaultStore) {
                         PChip(C.ColorNames[i], newColor == i, C.byIdx(i)) { newColor = i }
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                Text("ICON", color = C.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    for (ic in PROFILE_ICONS) {
+                        PChip(ic, newIcon == ic, C.Gold) { newIcon = ic }
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 PButton("ADD PROFILE", modifier = Modifier.fillMaxWidth()) {
-                    if (store.addProfile(newName, newColor) != null) {
+                    if (store.addProfile(newName, newColor, newIcon) != null) {
                         newName = ""
                         newColor = (newColor + 1) % C.AppColors.size
                     }
@@ -84,6 +93,8 @@ fun ProfilesScreen(store: VaultStore) {
                 KCard(accent = if (active) C.Gold else col) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(4.dp).height(28.dp).background(col))
+                        Spacer(Modifier.width(9.dp))
+                        KindBadge(p.icon.ifBlank { "◆" }, p.colorIdx, 26)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +128,12 @@ fun ProfilesScreen(store: VaultStore) {
                                 PChip(C.ColorNames[i], p.colorIdx == i, C.byIdx(i)) { store.setProfileColor(p.id, i) }
                             }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            for (ic in PROFILE_ICONS) {
+                                PChip(ic, p.icon == ic, C.byIdx(p.colorIdx)) { store.setProfileIcon(p.id, ic) }
+                            }
+                        }
                         Spacer(Modifier.height(6.dp))
                         PButton("SAVE RENAME", modifier = Modifier.fillMaxWidth()) {
                             store.renameProfile(p.id, editName)
@@ -134,6 +151,15 @@ fun ProfilesScreen(store: VaultStore) {
 @Composable
 fun ActivityScreen(store: VaultStore) {
     val rev = store.rev
+    var filter by remember { mutableStateOf("ALL") }
+    val entries = store.log.filter { e ->
+        when (filter) {
+            "FILLED" -> e.action == "FILLED"
+            "SAVED" -> e.action == "SAVED"
+            "COPIED" -> e.action == "COPIED"
+            else -> true
+        }
+    }
     Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -142,7 +168,16 @@ fun ActivityScreen(store: VaultStore) {
             )
             PGhostButton("CLEAR LOG", onClick = { store.clearLog() })
         }
-        Text("Autofill & usage log · ${store.log.size} events", color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Text("Autofill & usage log · ${store.log.size} events", color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+            val filters = listOf("ALL", "FILLED", "SAVED", "COPIED")
+            for (f in filters) {
+                PChip(f, filter == f, C.Mint) {
+                    filter = f
+                    if (f != "ALL") store.awardEgg("log_filter")
+                }
+            }
+        }
         if (store.log.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 50.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 VaultIcon(54)
@@ -150,9 +185,16 @@ fun ActivityScreen(store: VaultStore) {
                 Text("No activity yet", color = C.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Text("Saves, copies, fills and profile switches show up here", color = C.Muted, fontSize = 11.sp)
             }
+        } else if (entries.isEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                VaultIcon(50)
+                Spacer(Modifier.height(8.dp))
+                Text("NO MATCHING EVENTS", color = C.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("Nothing under $filter yet", color = C.Muted, fontSize = 11.sp)
+            }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
-                items(store.log.toList()) { e ->
+                items(entries) { e ->
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(3.dp)).background(C.Card)
                             .border(1.dp, C.Border, RoundedCornerShape(3.dp)).padding(10.dp),
@@ -162,7 +204,10 @@ fun ActivityScreen(store: VaultStore) {
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(e.action, color = C.Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                            Text(if (e.title.isBlank()) "(vault)" else e.title, color = C.Text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (e.title.isBlank()) "(vault)" else e.title, color = C.Text, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (e.pkg.isNotBlank()) {
+                                Text("APP · ${store.appLabel(e.pkg).uppercase()}", color = C.Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                         Text(VaultUtil.timeAgo(e.at), color = C.Dim, fontSize = 10.sp)
                     }
@@ -193,6 +238,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 SwitchRow("Instant lock when leaving", "Locks as soon as the app leaves the screen or the phone sleeps", store.lockOnLeave) { store.changeLockOnLeave(it) }
                 if (bioAvail) {
                     SwitchRow("Fingerprint unlock", "Use the sensor instead of your PIN", store.biometricOn) { store.setBiometric(it) }
+                    SwitchRow("Fingerprint before copying", "Copying a masked field asks for your print first", store.bioCopy) { store.setBioCopy(it) }
                 } else {
                     Text("Fingerprint unlock is not available on this phone (no enrolled fingerprint).", color = C.Dim, fontSize = 11.sp)
                 }
@@ -228,6 +274,14 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text("Or: Android Settings → Passwords & accounts → Autofill → AutoFill", color = C.Dim, fontSize = 10.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+
+            SectionTitle("APP RULES")
+            KCard {
+                Text("Per-app autofill rules: ask every time (default), quick fill with one tap, or never offer on that app. Every rule still asks before anything fills.", color = C.Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp))
+                PGhostButton("APP RULES (${store.appRules.size})", modifier = Modifier.fillMaxWidth(), fg = C.Mint) { onNav(Route.AppRules) }
             }
             Spacer(Modifier.height(12.dp))
 
@@ -286,6 +340,11 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
 
             SectionTitle("BACKUP & DATA")
             KCard {
+                Text(
+                    "Last backup: ${if (store.lastBackupAt == 0L) "never" else VaultUtil.fullDate(store.lastBackupAt)}",
+                    color = if (store.backupDue()) C.Orange else C.Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
                 PGhostButton("ENCRYPTED BACKUP", modifier = Modifier.fillMaxWidth(), fg = C.Gold) { onNav(Route.Backup) }
                 Spacer(Modifier.height(8.dp))
                 if (!confirmClear) {
@@ -318,7 +377,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("AUTOFILL v1.0", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("AUTOFILL v1.1", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("System interface · on-phone only · no internet permission · no account · never Google Play", color = C.Dim, fontSize = 9.sp, textAlign = TextAlign.Center)
                     Text("// every field already knows its place", color = C.Dim, fontSize = 9.sp)
                 }
@@ -548,6 +607,54 @@ fun EggsLogScreen(store: VaultStore, onBack: () -> Unit) {
                     )
                     if (ts != null) Text(VaultUtil.shortDate(ts), color = C.Dim, fontSize = 10.sp)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppRulesScreen(store: VaultStore, onBack: () -> Unit) {
+    val rev = store.rev
+    val pkgs = store.knownAppPackages()
+    Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
+        ScreenHeader("APP RULES", onBack = onBack, right = "${store.appRules.size} set")
+        Text(
+            "Choose how AutoFill behaves in each app. Every option still asks before anything fills - quick fill just shows one ready profile.",
+            color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 8.dp)
+        )
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            if (pkgs.isEmpty()) {
+                KCard(accent = C.Gold) {
+                    Text("NO APPS SEEN YET", color = C.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "When a form in another app asks AutoFill for a fill, or the field learner catches a detail there, that app shows up here with its rule. Default rule: ask every time.",
+                        color = C.Muted, fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            } else {
+                for (pkg in pkgs) {
+                    val mode = store.appRule(pkg)
+                    KCard(accent = if (mode == "OFF") C.Orange else if (mode == "QUICK") C.Gold else C.Mint) {
+                        Text(store.appLabel(pkg).uppercase(), color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(pkg, color = C.Dim, fontSize = 10.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            PChip("ASK EVERY TIME", mode == "ASK", C.Mint) { store.setAppRule(pkg, "ASK") }
+                            PChip("QUICK FILL", mode == "QUICK", C.Gold) { store.setAppRule(pkg, "QUICK") }
+                            PChip("NEVER HERE", mode == "OFF", C.Orange) { store.setAppRule(pkg, "OFF") }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            KCard(accent = C.Violet) {
+                Text("HOW EACH RULE WORKS", color = C.Violet, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(4.dp))
+                Text("ASK EVERY TIME - shows every profile that matches; you tap the one to use.", color = C.Muted, fontSize = 11.sp)
+                Text("QUICK FILL - shows one suggestion for the active profile, one tap to apply.", color = C.Muted, fontSize = 11.sp)
+                Text("NEVER HERE - AutoFill shows nothing in that app.", color = C.Muted, fontSize = 11.sp)
             }
         }
     }

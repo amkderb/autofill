@@ -63,13 +63,15 @@ class AutoFillService : AutofillService() {
             val f = store.fields.firstOrNull { it.profileId == profileId && it.builtin && it.key == key && it.isFilled() }
             if (f != null) return f
         }
+        // custom fields: any match word in the signal, or the label itself
         val custom = store.fields.firstOrNull { f ->
             f.profileId == profileId && !f.builtin && f.isFilled() && (
                 (f.matchWords.isNotBlank() && f.matchWords.split(",", " ").map { it.trim().lowercase() }.filter { it.length >= 2 }.any { node.signal.contains(it) }) ||
                     (f.label.isNotBlank() && f.label.length >= 3 && node.signal.contains(f.label.lowercase()))
-                )
+            )
         }
         if (custom != null) return custom
+        // a built-in field whose label the form shows (for ones without keywords)
         return store.fields.firstOrNull { f ->
             f.profileId == profileId && f.builtin && f.isFilled() && f.label.length >= 4 && node.signal.contains(f.label.lowercase())
         }
@@ -92,9 +94,21 @@ class AutoFillService : AutofillService() {
                 callback.onSuccess(null)
                 return
             }
+            val pkg = try {
+                structure.activityComponent?.packageName ?: ""
+            } catch (_: Throwable) {
+                ""
+            }
+            val rule = if (pkg.isNotBlank()) store.appRule(pkg) else "ASK"
+            if (rule == "OFF") {
+                callback.onSuccess(null)
+                return
+            }
+            val quick = rule == "QUICK"
+            val targets = if (quick) listOfNotNull(store.activeProfile()) else store.profiles
             val response = FillResponse.Builder()
             var datasets = 0
-            for (profile in store.profiles) {
+            for (profile in targets) {
                 val picked = mutableListOf<Pair<AutofillId, String>>()
                 val usedFieldIds = mutableSetOf<String>()
                 for (n in nodes) {
@@ -105,8 +119,13 @@ class AutoFillService : AutofillService() {
                 }
                 if (picked.isEmpty()) continue
                 val rv = RemoteViews(packageName, R.layout.autofill_dataset)
-                rv.setTextViewText(R.id.dataset_text, "AutoFill · ${profile.name} · ${picked.size} field(s)")
-                rv.setTextViewText(R.id.dataset_sub, "TAP TO FILL · NEVER AUTOMATIC")
+                if (quick) {
+                    rv.setTextViewText(R.id.dataset_text, "QUICK FILL · ${profile.name} · ${picked.size} field(s)")
+                    rv.setTextViewText(R.id.dataset_sub, "QUICK FILL ON THIS APP · TAP TO APPLY")
+                } else {
+                    rv.setTextViewText(R.id.dataset_text, "AutoFill · ${profile.name} · ${picked.size} field(s)")
+                    rv.setTextViewText(R.id.dataset_sub, "TAP TO FILL · NEVER AUTOMATIC")
+                }
                 val b = Dataset.Builder(rv)
                 for ((aid, value) in picked) {
                     try {
@@ -136,6 +155,11 @@ class AutoFillService : AutofillService() {
             if (store.hasVault) {
                 val structure = request.fillContexts.lastOrNull()?.structure
                 val nodes = if (structure != null) collect(structure) else emptyList()
+                val pkg = try {
+                    structure.activityComponent?.packageName ?: ""
+                } catch (_: Throwable) {
+                    ""
+                }
                 val found = mutableListOf<Triple<String, String, String>>()
                 for (n in nodes) {
                     if (n.password) continue
@@ -148,7 +172,7 @@ class AutoFillService : AutofillService() {
                 if (found.isNotEmpty()) {
                     store.main.post {
                         for ((label, signal, value) in found) {
-                            store.addCandidate(label, signal, value, "Form save")
+                            store.addCandidate(label, signal, value, "Form save", pkg)
                         }
                     }
                 }

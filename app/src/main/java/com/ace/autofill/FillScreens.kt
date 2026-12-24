@@ -1,6 +1,7 @@
 package com.ace.autofill
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,12 +70,14 @@ fun FieldsScreen(
     onOpen: (String) -> Unit,
     onAdd: () -> Unit,
     onLearn: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onBackup: () -> Unit
 ) {
     val rev = store.rev
     val profile = store.activeProfile()
     var query by remember { mutableStateOf("") }
     var groupFilter by remember { mutableStateOf("ALL") }
+    var allProfiles by remember { mutableStateOf(false) }
     var titleTaps by remember { mutableStateOf(0) }
     var emptyTaps by remember { mutableStateOf(0) }
     val activeId = profile?.id ?: ""
@@ -132,6 +135,21 @@ fun FieldsScreen(
                 color = C.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold
             )
         }
+        val readyFrac by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (store.builtinCount(activeId) > 0) store.filledCount(activeId).toFloat() / store.builtinCount(activeId) else 0f,
+            animationSpec = androidx.compose.animation.core.tween(600), label = "readyBar"
+        )
+        Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("QUEST · DETAILS READY", color = C.Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+            Text("${store.filledCount(activeId)}/${store.builtinCount(activeId)}", color = C.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(C.Card2)) {
+            Box(
+                Modifier.fillMaxWidth(readyFrac.coerceIn(0.001f, 1f)).height(4.dp)
+                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(C.Mint, C.Gold)))
+            )
+        }
+        Spacer(Modifier.height(6.dp))
 
         KCard(accent = if (store.autofillOn) C.Mint else C.Orange) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -190,14 +208,21 @@ fun FieldsScreen(
                     store.markFilterChip(i + 1)
                 }
             }
+            PChip("ALL PROFILES", allProfiles, C.Violet) {
+                allProfiles = !allProfiles
+                if (allProfiles) store.awardEgg("search_all")
+            }
         }
         Spacer(Modifier.height(4.dp))
 
         val q = query.trim()
-        val list = store.fieldsOf(activeId).filter { f ->
-            (groupFilter == "ALL" || f.group == groupFilter) &&
+        val across = allProfiles && q.isNotEmpty()
+        val pool = if (across) store.fields.toList() else store.fieldsOf(activeId)
+        val list = pool.filter { f ->
+            (across || groupFilter == "ALL" || f.group == groupFilter) &&
                 (q.isEmpty() || f.label.contains(q, true) || f.value.contains(q, true) || f.matchWords.contains(q, true))
         }
+        fun tagOf(f: FillField): String = if (across) (store.profiles.firstOrNull { it.id == f.profileId }?.name ?: "") else ""
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             if (store.filledCount(activeId) == 0 && q.isEmpty() && groupFilter == "ALL") {
                 KCard(accent = C.Gold) {
@@ -226,13 +251,22 @@ fun FieldsScreen(
                     Text("Try another search or group", color = C.Muted, fontSize = 11.sp)
                 }
             } else {
-                val groupsInOrder = FIELD_GROUPS.filter { g -> list.any { it.group == g } } + list.map { it.group }.filter { it !in FIELD_GROUPS }.distinct()
+                val pinnedList = list.filter { it.pinned }
+                if (pinnedList.isNotEmpty()) {
+                    SectionTitle("PINNED ★", right = "${pinnedList.size} pinned", color = C.Gold)
+                    for (f in pinnedList) {
+                        FieldRow(store, f, onOpen, tagOf(f))
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                val rest = list.filter { !it.pinned }
+                val groupsInOrder = FIELD_GROUPS.filter { g -> rest.any { it.group == g } } + rest.map { it.group }.filter { it !in FIELD_GROUPS }.distinct()
                 for (g in groupsInOrder) {
-                    val inGroup = list.filter { it.group == g }
+                    val inGroup = rest.filter { it.group == g }
                     if (inGroup.isEmpty()) continue
                     SectionTitle(g.uppercase(), right = "${inGroup.count { it.isFilled() }} filled", color = C.byIdx(FIELD_GROUPS.indexOf(g).coerceAtLeast(0)))
                     for (f in inGroup) {
-                        FieldRow(store, f, onOpen)
+                        FieldRow(store, f, onOpen, tagOf(f))
                         Spacer(Modifier.height(6.dp))
                     }
                 }
@@ -254,6 +288,27 @@ fun FieldsScreen(
             }
             Spacer(Modifier.height(8.dp))
             PGhostButton("LEARNED FIELDS (${store.candidates.size})", modifier = Modifier.fillMaxWidth(), fg = C.Gold) { onLearn() }
+            if (!store.hasOptionalFields(activeId)) {
+                Spacer(Modifier.height(8.dp))
+                PGhostButton("＋ ADD CARD & ADDRESS FIELDS", modifier = Modifier.fillMaxWidth(), fg = C.Mint) {
+                    store.addOptionalFields(activeId)
+                }
+            }
+            if (store.backupDue() && q.isEmpty() && groupFilter == "ALL") {
+                Spacer(Modifier.height(8.dp))
+                KCard(accent = C.Orange) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("BACKUP REMINDER", color = C.Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                            Text(
+                                if (store.lastBackupAt == 0L) "No encrypted backup yet" else "Last backup ${VaultUtil.timeAgo(store.lastBackupAt)}",
+                                color = C.Muted, fontSize = 10.sp
+                            )
+                        }
+                        SmallBtn("BACKUP NOW", C.Gold) { onBackup() }
+                    }
+                }
+            }
         }
     }
 }
@@ -265,7 +320,7 @@ private fun markFilter(store: VaultStore, idx: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FieldRow(store: VaultStore, f: FillField, onOpen: (String) -> Unit) {
+private fun FieldRow(store: VaultStore, f: FillField, onOpen: (String) -> Unit, profileTag: String = "") {
     val col = C.byIdx(f.colorIdx)
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(3.dp)).background(C.Card)
@@ -292,6 +347,18 @@ private fun FieldRow(store: VaultStore, f: FillField, onOpen: (String) -> Unit) 
                 if (f.sensitive) {
                     Spacer(Modifier.width(6.dp))
                     Text("MASKED", color = C.Gold, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                }
+                if (f.pinned) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("★", color = C.Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                if (f.note.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("NOTE", color = C.Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                }
+                if (profileTag.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(profileTag.uppercase(), color = C.Violet, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(2.dp))
@@ -332,6 +399,9 @@ fun FieldEditScreen(store: VaultStore, id: String, onBack: () -> Unit) {
     var matchWords by remember(id) { mutableStateOf(f.matchWords) }
     var group by remember(id) { mutableStateOf(f.group) }
     var colorIdx by remember(id) { mutableStateOf(f.colorIdx) }
+    var note by remember(id) { mutableStateOf(f.note) }
+    var bioMsg by remember(id) { mutableStateOf("") }
+    val editCtx = LocalContext.current
 
     Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
         ScreenHeader(f.label.uppercase(), onBack = onBack, right = f.group.uppercase())
@@ -343,7 +413,9 @@ fun FieldEditScreen(store: VaultStore, id: String, onBack: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(f.label, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (f.builtin) "Built-in field · autofilled when a form asks" else "Custom field · autofilled when a form mentions your match words",
+                            if (f.builtin && f.optional) "Optional field · autofilled when a form asks"
+                            else if (f.builtin) "Built-in field · autofilled when a form asks"
+                            else "Custom field · autofilled when a form mentions your match words",
                             color = C.Muted, fontSize = 10.sp
                         )
                     }
@@ -358,7 +430,13 @@ fun FieldEditScreen(store: VaultStore, id: String, onBack: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth()) {
                     PGhostButton("COPY VALUE", modifier = Modifier.weight(1f), fg = C.Mint) {
-                        store.copyField(f.id)
+                        val act = editCtx.findActivity()
+                        if (store.bioCopy && f.sensitive && hasBiometric(editCtx) && act != null && Build.VERSION.SDK_INT >= 28) {
+                            showFingerprintPrompt(act, { store.copyField(f.id) }, { msg -> bioMsg = msg })
+                        } else {
+                            bioMsg = ""
+                            store.copyField(f.id)
+                        }
                     }
                     Spacer(Modifier.width(8.dp))
                     PGhostButton(if (f.builtin) "CLEAR VALUE" else "DELETE FIELD", modifier = Modifier.weight(1f), fg = C.Danger) {
@@ -369,6 +447,30 @@ fun FieldEditScreen(store: VaultStore, id: String, onBack: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 SwitchRow("Mask this field", "Hides the value in lists and the redacted share card", f.sensitive) {
                     store.toggleSensitive(f.id)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    PGhostButton(if (f.pinned) "UNPIN FIELD" else "PIN TO TOP", modifier = Modifier.weight(1f), fg = C.Gold) {
+                        store.togglePin(f.id)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    PGhostButton("MOVE UP", modifier = Modifier.weight(1f), fg = C.Mint) {
+                        store.moveField(f.id, -1)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                PGhostButton("MOVE DOWN", modifier = Modifier.fillMaxWidth(), fg = C.Mint) {
+                    store.moveField(f.id, 1)
+                }
+                Spacer(Modifier.height(8.dp))
+                KField(note, { note = it }, "Note (optional)", "Field note", multiline = true)
+                Spacer(Modifier.height(6.dp))
+                PGhostButton("SAVE NOTE", modifier = Modifier.fillMaxWidth(), fg = C.Gold) {
+                    store.setFieldNote(f.id, note)
+                }
+                if (bioMsg.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(bioMsg, color = C.Danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -511,7 +613,7 @@ fun LearnReviewScreen(store: VaultStore, onBack: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text(c.label.uppercase(), color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 Text(c.value, color = C.Mint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${c.source} · ${VaultUtil.timeAgo(c.at)}", color = C.Dim, fontSize = 10.sp)
+                                Text("${c.source}${if (c.pkg.isNotBlank()) " · " + store.appLabel(c.pkg) else ""} · ${VaultUtil.timeAgo(c.at)}", color = C.Dim, fontSize = 10.sp)
                             }
                         }
                         Spacer(Modifier.height(8.dp))

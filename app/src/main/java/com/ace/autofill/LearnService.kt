@@ -41,7 +41,8 @@ class LearnService : AccessibilityService() {
                 else -> "text"
             }
             val label = VaultUtil.guessLabel(signal.ifBlank { fallback })
-            store.main.post { store.addCandidate(label, signal, text, "Typed") }
+            val pkg = event.packageName?.toString() ?: ""
+            store.main.post { store.addCandidate(label, signal, text, "Typed", pkg) }
         } catch (_: Throwable) {
         }
     }

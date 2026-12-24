@@ -10,17 +10,19 @@ data class Profile(
     val id: String,
     var name: String,
     var colorIdx: Int,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    var icon: String = "◆"
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("name", name).put("colorIdx", colorIdx).put("createdAt", createdAt)
+        .put("id", id).put("name", name).put("colorIdx", colorIdx).put("createdAt", createdAt).put("icon", icon)
 
     companion object {
         fun fromJson(o: JSONObject): Profile = Profile(
             id = o.optString("id"),
             name = o.optString("name", "Profile"),
             colorIdx = o.optInt("colorIdx", 0),
-            createdAt = o.optLong("createdAt", System.currentTimeMillis())
+            createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+            icon = o.optString("icon", "◆")
         )
     }
 }
@@ -38,7 +40,10 @@ data class FillField(
     var builtin: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     var lastUsedAt: Long? = null,
-    var useCount: Int = 0
+    var useCount: Int = 0,
+    var optional: Boolean = false,
+    var pinned: Boolean = false,
+    var note: String = ""
 ) {
     fun isFilled(): Boolean = value.trim().isNotEmpty()
 
@@ -63,6 +68,9 @@ data class FillField(
         o.put("createdAt", createdAt)
         if (lastUsedAt != null) o.put("lastUsedAt", lastUsedAt)
         o.put("useCount", useCount)
+        o.put("optional", optional)
+        o.put("pinned", pinned)
+        o.put("note", note)
         return o
     }
 
@@ -80,7 +88,10 @@ data class FillField(
             builtin = o.optBoolean("builtin", false),
             createdAt = o.optLong("createdAt", System.currentTimeMillis()),
             lastUsedAt = if (o.has("lastUsedAt") && !o.isNull("lastUsedAt")) o.optLong("lastUsedAt") else null,
-            useCount = o.optInt("useCount", 0)
+            useCount = o.optInt("useCount", 0),
+            optional = o.optBoolean("optional", false),
+            pinned = o.optBoolean("pinned", false),
+            note = o.optString("note", "")
         )
     }
 }
@@ -91,11 +102,12 @@ data class Candidate(
     var value: String,
     var signal: String = "",
     var source: String = "Typed",
+    var pkg: String = "",
     val at: Long = System.currentTimeMillis()
 ) {
     fun toJson(encValue: String): JSONObject = JSONObject()
         .put("id", id).put("label", label).put("v", encValue)
-        .put("signal", signal).put("source", source).put("at", at)
+        .put("signal", signal).put("source", source).put("pkg", pkg).put("at", at)
 
     companion object {
         fun fromJson(o: JSONObject, decrypted: String): Candidate = Candidate(
@@ -104,12 +116,13 @@ data class Candidate(
             value = decrypted,
             signal = o.optString("signal", ""),
             source = o.optString("source", "Typed"),
+            pkg = o.optString("pkg", ""),
             at = o.optLong("at", System.currentTimeMillis())
         )
     }
 }
 
-data class LogEntry(val at: Long, val action: String, val title: String)
+data class LogEntry(val at: Long, val action: String, val title: String, val pkg: String = "")
 
 object VaultUtil {
     fun sha256(s: String): String {
