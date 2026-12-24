@@ -1,0 +1,36 @@
+name: Apply AutoFill 1.2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply the 1.2 patch
+        run: python3 scripts/patch_af12.py
+      - name: Check the gauntlet script still parses
+        run: bash -n scripts/gauntlet.sh
+      - name: Check the version bump
+        run: grep -q 'versionCode = 3' app/build.gradle.kts && grep -q 'versionName = "1.2"' app/build.gradle.kts && grep -q 'AUTOFILL v1.2' app/src/main/java/com/ace/autofill/OtherScreens.kt
+      - name: Remove the patch files
+        run: rm -f scripts/patch_af12.py .github/workflows/apply-af12.yml
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "AutoFill 1.2 (versionCode 3): fields list scrolls back to top when search, group filter, all-profiles or profile changes; AUTOFILL v1.2; gauntlet list helpers scroll the right way, profile banner read early, version needle 1.2"
+          git push origin HEAD:main
+      - name: Start the Build APK run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sleep 6
+          gh workflow run build.yml --ref main
