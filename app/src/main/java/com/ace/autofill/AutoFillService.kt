@@ -156,7 +156,7 @@ class AutoFillService : AutofillService() {
                 val structure = request.fillContexts.lastOrNull()?.structure
                 val nodes = if (structure != null) collect(structure) else emptyList()
                 val pkg = try {
-                    structure.activityComponent?.packageName ?: ""
+                    structure?.activityComponent?.packageName ?: ""
                 } catch (_: Throwable) {
                     ""
                 }
