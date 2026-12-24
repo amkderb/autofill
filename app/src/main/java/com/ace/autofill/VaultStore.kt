@@ -420,7 +420,7 @@ class VaultStore private constructor(context: Context) {
 
     fun setFeedback(on: Boolean) { feedbackOn = on; save() }
 
-    fun setBioCopy(on: Boolean) {
+    fun changeBioCopy(on: Boolean) {
         bioCopy = on
         save()
         if (on) awardEgg("bio_copy")

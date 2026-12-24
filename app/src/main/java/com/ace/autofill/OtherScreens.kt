@@ -238,7 +238,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 SwitchRow("Instant lock when leaving", "Locks as soon as the app leaves the screen or the phone sleeps", store.lockOnLeave) { store.changeLockOnLeave(it) }
                 if (bioAvail) {
                     SwitchRow("Fingerprint unlock", "Use the sensor instead of your PIN", store.biometricOn) { store.setBiometric(it) }
-                    SwitchRow("Fingerprint before copying", "Copying a masked field asks for your print first", store.bioCopy) { store.setBioCopy(it) }
+                    SwitchRow("Fingerprint before copying", "Copying a masked field asks for your print first", store.bioCopy) { store.changeBioCopy(it) }
                 } else {
                     Text("Fingerprint unlock is not available on this phone (no enrolled fingerprint).", color = C.Dim, fontSize = 11.sp)
                 }
