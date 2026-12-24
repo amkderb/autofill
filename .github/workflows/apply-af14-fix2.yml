@@ -27,7 +27,6 @@ jobs:
             done
             sleep 2
           }'''
-          # fall back to regex-free markers if exact spacing differs
           if a not in s:
               import re
               pat = re.compile(r"  # Starts below the search field.*?\n  for _i in 1 2 3 4 5; do\n    adb shell input swipe \$\(\(W / 2\)\) \$\(\(H \* 44 / 100\)\) \$\(\(W / 2\)\) \$\(\(H \* 55 / 100\)\) 220 \|\| true\n  done\n  sleep 2\n\}", re.S)
@@ -75,8 +74,8 @@ jobs:
           open(p, 'w').write(s)
           PY
           bash -n scripts/gauntlet.sh
-          grep -q 'H \* 55 / 100)) \$\(\(W / 2\)\) \$\(\(H \* 46 / 100\)\)' scripts/gauntlet.sh
-          grep -q 'check_any "main add field" "＋ ADD FIELD"' scripts/gauntlet.sh
+          grep -qF 'H * 55 / 100)) $((W / 2)) $((H * 46 / 100))' scripts/gauntlet.sh
+          grep -qF 'check_any "main add field" "＋ ADD FIELD"' scripts/gauntlet.sh
           rm -f .github/workflows/apply-af14-fix2.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
