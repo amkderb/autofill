@@ -52,6 +52,7 @@ fun ProfilesScreen(store: VaultStore) {
     var newIcon by remember { mutableStateOf(PROFILE_ICONS[0]) }
     var editId by remember { mutableStateOf("") }
     var editName by remember { mutableStateOf("") }
+    var editNote by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("PROFILES", color = C.Gold, fontFamily = C.Serif, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
@@ -105,18 +106,26 @@ fun ProfilesScreen(store: VaultStore) {
                                 }
                             }
                             Text("${store.filledCount(p.id)} / ${store.builtinCount(p.id)} built-in fields filled", color = C.Muted, fontSize = 10.sp)
+                            if (p.note.isNotBlank()) {
+                                Text("NOTE · ${p.note}", color = C.Gold, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         if (!active) {
                             SmallBtn("SWITCH", C.Mint) { store.switchProfile(p.id) }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                         SmallBtn("RENAME", C.Gold) {
                             editId = if (editId == p.id) "" else p.id
                             editName = p.name
+                            editNote = p.note
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
+                        SmallBtn("MOVE UP", C.Mint) { store.moveProfile(p.id, -1) }
+                        Spacer(Modifier.width(6.dp))
+                        SmallBtn("MOVE DOWN", C.Mint) { store.moveProfile(p.id, 1) }
+                        Spacer(Modifier.width(6.dp))
                         SmallBtn("DELETE", C.Danger) { store.deleteProfile(p.id) }
                     }
                     if (editId == p.id) {
@@ -138,6 +147,12 @@ fun ProfilesScreen(store: VaultStore) {
                         PButton("SAVE RENAME", modifier = Modifier.fillMaxWidth()) {
                             store.renameProfile(p.id, editName)
                             editId = ""
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        KField(editNote, { editNote = it }, "Profile note (optional)", "Profile note", multiline = true)
+                        Spacer(Modifier.height(6.dp))
+                        PGhostButton("SAVE NOTE", modifier = Modifier.fillMaxWidth(), fg = C.Gold) {
+                            store.setProfileNote(p.id, editNote)
                         }
                     }
                 }
@@ -377,7 +392,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("AUTOFILL v1.2", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("AUTOFILL v1.3", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("System interface · on-phone only · no internet permission · no account · never Google Play", color = C.Dim, fontSize = 9.sp, textAlign = TextAlign.Center)
                     Text("// every field already knows its place", color = C.Dim, fontSize = 9.sp)
                 }
@@ -398,6 +413,9 @@ fun BackupScreen(store: VaultStore, onBack: () -> Unit) {
     var impPw by remember { mutableStateOf("") }
     var impErr by remember { mutableStateOf("") }
     var impMsg by remember { mutableStateOf("") }
+    var csvPath by remember { mutableStateOf("") }
+    var csvRaw by remember { mutableStateOf("") }
+    var csvMsg by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
@@ -490,6 +508,56 @@ fun BackupScreen(store: VaultStore, onBack: () -> Unit) {
                 if (impMsg.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     Text(impMsg, color = C.Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            KCard(accent = C.Orange) {
+                SectionTitle("PLAIN CSV · MOVE TO A PC", color = C.Orange)
+                Text("A plain .csv of your saved fields that any spreadsheet opens - not encrypted, so every value is readable. Share it only with yourself and delete it when done.", color = C.Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp))
+                PButton("EXPORT CSV", modifier = Modifier.fillMaxWidth(), bg = C.Gold, fg = C.Ink) {
+                    val cp = store.exportCsv()
+                    if (cp == null) {
+                        csvMsg = "Couldn't write the CSV"
+                    } else {
+                        csvPath = cp
+                        csvMsg = "CSV saved"
+                    }
+                }
+                if (csvPath.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("Saved CSV:", color = C.Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(File(csvPath).name, color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    PGhostButton("SHARE CSV", modifier = Modifier.fillMaxWidth(), fg = C.Gold) {
+                        try {
+                            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", File(csvPath))
+                            val i = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/csv"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            store.awardEgg("backup_share")
+                            ctx.startActivity(Intent.createChooser(i, "Share CSV"))
+                        } catch (_: Throwable) {
+                            store.lastMsg = "Couldn't share"
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("IMPORT CSV", color = C.Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(4.dp))
+                KField(csvRaw, { csvRaw = it; csvMsg = "" }, "Paste CSV rows here", "CSV import field", multiline = true)
+                Text("Rows: profile,label,value,group,sensitive,matchWords - or just label,value. Profiles match by name; new labels become custom fields; empty built-in fields get filled.", color = C.Dim, fontSize = 10.sp)
+                Spacer(Modifier.height(6.dp))
+                PButton("IMPORT CSV", modifier = Modifier.fillMaxWidth()) {
+                    val n = store.importCsv(csvRaw)
+                    csvMsg = if (n == null) "Nothing to import" else "Imported $n row(s)"
+                    if (n != null && n > 0) csvRaw = ""
+                }
+                if (csvMsg.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(csvMsg, color = C.Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -656,6 +724,34 @@ fun AppRulesScreen(store: VaultStore, onBack: () -> Unit) {
                 Text("QUICK FILL - shows one suggestion for the active profile, one tap to apply.", color = C.Muted, fontSize = 11.sp)
                 Text("NEVER HERE - AutoFill shows nothing in that app.", color = C.Muted, fontSize = 11.sp)
             }
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("WEB DOMAINS · BROWSERS", color = C.Mint)
+            val domains = store.knownDomains()
+            if (domains.isEmpty()) {
+                KCard(accent = C.Gold) {
+                    Text("NO SITES SEEN YET", color = C.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "When a form inside a browser asks AutoFill for a fill, the site's domain shows up here with its own rule. A site rule wins over the browser app's rule.",
+                        color = C.Muted, fontSize = 11.sp
+                    )
+                }
+            } else {
+                for (d in domains) {
+                    val dmode = store.domainRule(d).ifBlank { "ASK" }
+                    KCard(accent = if (dmode == "OFF") C.Orange else if (dmode == "QUICK") C.Gold else C.Mint) {
+                        Text(d.uppercase(), color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            PChip("ASK EVERY TIME", dmode == "ASK", C.Mint) { store.setDomainRule(d, "ASK") }
+                            PChip("QUICK FILL", dmode == "QUICK", C.Gold) { store.setDomainRule(d, "QUICK") }
+                            PChip("NEVER HERE", dmode == "OFF", C.Orange) { store.setDomainRule(d, "OFF") }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }

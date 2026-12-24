@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import java.io.File
 
 private val SEARCH_EGG_PAIRS = listOf(
     "pally" to "q_pally", "ace" to "q_ace", "egg" to "q_egg", "vault" to "q_vault",
@@ -164,6 +166,20 @@ fun FieldsScreen(
                         "Android shows a suggestion - you tap to approve. It never fills by itself.",
                         color = C.Muted, fontSize = 10.sp
                     )
+                }
+            }
+        }
+        val expiryWarn = store.expiryWarning(activeId)
+        if (expiryWarn.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            KCard(accent = C.Orange) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    KindBadge("◷", 3, 30)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("CARD EXPIRY WARNING", color = C.Orange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(expiryWarn, color = C.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -639,6 +655,7 @@ fun PallyShareScreen(store: VaultStore, onBack: () -> Unit) {
     val rev = store.rev
     LaunchedEffect(Unit) { store.awardEgg("share_open") }
     val card = store.redactedCard()
+    var imgPath by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
         val titleMod = Modifier.combinedClickable(onClick = {}, onLongClick = { store.awardEgg("lp_share") })
         ScreenHeader("ASK PALLY", onBack = onBack, titleModifier = titleMod)
@@ -673,6 +690,30 @@ fun PallyShareScreen(store: VaultStore, onBack: () -> Unit) {
                 } catch (_: Throwable) {
                     store.lastMsg = "Couldn't share"
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            PGhostButton("SHARE AS IMAGE (PNG)", modifier = Modifier.fillMaxWidth(), fg = C.Mint) {
+                val pngPath = store.renderCardPng()
+                if (pngPath == null) {
+                    store.lastMsg = "Couldn't draw the card image"
+                } else {
+                    imgPath = pngPath
+                    try {
+                        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", File(pngPath))
+                        val i = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        ctx.startActivity(Intent.createChooser(i, "Share card image"))
+                    } catch (_: Throwable) {
+                        store.lastMsg = "Card image saved"
+                    }
+                }
+            }
+            if (imgPath.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("Image saved: ${File(imgPath).name}", color = C.Mint, fontSize = 10.sp)
             }
             Spacer(Modifier.height(10.dp))
             Text("The full values never leave the vault here. The active profile is ${store.activeProfile()?.name ?: "-"}; switch profile on the FIELDS tab to make another card.", color = C.Dim, fontSize = 10.sp)

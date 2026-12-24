@@ -11,10 +11,12 @@ data class Profile(
     var name: String,
     var colorIdx: Int,
     val createdAt: Long = System.currentTimeMillis(),
-    var icon: String = "◆"
+    var icon: String = "◆",
+    var note: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("colorIdx", colorIdx).put("createdAt", createdAt).put("icon", icon)
+        .put("note", note)
 
     companion object {
         fun fromJson(o: JSONObject): Profile = Profile(
@@ -22,7 +24,8 @@ data class Profile(
             name = o.optString("name", "Profile"),
             colorIdx = o.optInt("colorIdx", 0),
             createdAt = o.optLong("createdAt", System.currentTimeMillis()),
-            icon = o.optString("icon", "◆")
+            icon = o.optString("icon", "◆"),
+            note = o.optString("note", "")
         )
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -138,6 +139,8 @@ class VaultStore private constructor(context: Context) {
     var bioCopy by mutableStateOf(false)
     var lastBackupAt by mutableStateOf(0L)
     val appRules = mutableStateMapOf<String, String>()
+    val domainRules = mutableStateMapOf<String, String>()
+    val domainsSeen = mutableStateListOf<String>()
 
     var lastSelfCopy: String = ""
     var lastSelfCopyAt: Long = 0L
@@ -192,6 +195,15 @@ class VaultStore private constructor(context: Context) {
             }
             val ar = root.optJSONObject("appRules")
             if (ar != null) for (k in ar.keys()) appRules[k] = ar.optString(k, "ASK")
+            val dr = root.optJSONObject("domainRules")
+            if (dr != null) for (k in dr.keys()) domainRules[k] = dr.optString(k, "ASK")
+            val ds = root.optJSONArray("domains")
+            if (ds != null) {
+                for (i in 0 until ds.length()) {
+                    val d = ds.optString(i, "").lowercase()
+                    if (d.isNotBlank() && d !in domainsSeen) domainsSeen.add(d)
+                }
+            }
             activeProfileId = root.optString("activeProfileId", "")
             val pr = root.optJSONArray("profiles")
             if (pr != null) {
@@ -251,6 +263,12 @@ class VaultStore private constructor(context: Context) {
             val ar = JSONObject()
             for ((k, v) in appRules) ar.put(k, v)
             root.put("appRules", ar)
+            val dr = JSONObject()
+            for ((k, v) in domainRules) dr.put(k, v)
+            root.put("domainRules", dr)
+            val ds = JSONArray()
+            for (d in domainsSeen) ds.put(d)
+            root.put("domains", ds)
             root.put("activeProfileId", activeProfileId)
             val pr = JSONArray()
             for (p in profiles) pr.put(p.toJson())
@@ -437,6 +455,43 @@ class VaultStore private constructor(context: Context) {
 
     fun appRule(pkg: String): String = appRules[pkg] ?: "ASK"
 
+    // Per-site rules for browser forms: a rule set here wins over the browser app's rule.
+    fun normDomain(domain: String): String = domain.trim().lowercase().removePrefix("http://").removePrefix("https://").removePrefix("www.").trimEnd('/')
+
+    fun setDomainRule(domain: String, mode: String) {
+        val d = normDomain(domain)
+        if (d.isBlank()) return
+        val m = mode.uppercase()
+        if (m == "ASK") domainRules.remove(d) else domainRules[d] = m
+        if (d !in domainsSeen) domainsSeen.add(d)
+        addLog("SITE RULE", "$d · $m")
+        awardEgg("domain_rule")
+        save()
+        lastMsg = "Site rule set: $d"
+    }
+
+    fun domainRule(domain: String): String {
+        val d = normDomain(domain)
+        if (d.isBlank()) return ""
+        if (domainRules.containsKey(d)) return domainRules[d] ?: ""
+        val parts = d.split(".")
+        if (parts.size > 2) {
+            val parent = parts.takeLast(2).joinToString(".")
+            if (domainRules.containsKey(parent)) return domainRules[parent] ?: ""
+        }
+        return ""
+    }
+
+    fun knownDomains(): List<String> = (domainsSeen + domainRules.keys).distinct()
+
+    fun recordDomain(domain: String) {
+        val d = normDomain(domain)
+        if (d.isBlank() || d in domainsSeen) return
+        domainsSeen.add(d)
+        while (domainsSeen.size > 40) domainsSeen.removeAt(0)
+        save()
+    }
+
     fun ruleLabel(mode: String): String = when (mode) {
         "QUICK" -> "QUICK FILL"
         "OFF" -> "NEVER HERE"
@@ -543,6 +598,32 @@ class VaultStore private constructor(context: Context) {
         lastMsg = "${p.name} icon changed"
     }
 
+    fun setProfileNote(id: String, note: String) {
+        val p = profiles.firstOrNull { it.id == id } ?: return
+        p.note = note.trim().take(240)
+        if (p.note.isNotEmpty()) awardEgg("profile_note")
+        addLog("PROFILE NOTE", p.name)
+        save()
+        lastMsg = if (p.note.isEmpty()) "Profile note cleared" else "Note saved on ${p.name}"
+    }
+
+    fun moveProfile(id: String, dir: Int): Boolean {
+        val idx = profiles.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        val j = idx + dir
+        if (j !in profiles.indices) {
+            lastMsg = if (dir < 0) "Already first" else "Already last"
+            return false
+        }
+        val p = profiles[idx]
+        profiles[idx] = profiles[j]
+        profiles[j] = p
+        awardEgg("profile_moved")
+        save()
+        lastMsg = "Moved ${p.name} ${if (dir < 0) "up" else "down"}"
+        return true
+    }
+
     fun deleteProfile(id: String): Boolean {
         if (profiles.size <= 1) { lastMsg = "Keep at least one profile"; return false }
         val p = profiles.firstOrNull { it.id == id } ?: return false
@@ -573,6 +654,41 @@ class VaultStore private constructor(context: Context) {
     fun optionalFilledCount(profileId: String): Int = fields.count { it.profileId == profileId && it.optional && it.isFilled() }
 
     fun hasOptionalFields(profileId: String): Boolean = fields.any { it.profileId == profileId && it.optional }
+
+    // Card expiry warning: says when the stored expiry is past or about to pass.
+    fun expiryWarning(profileId: String): String {
+        val f = fields.firstOrNull { it.profileId == profileId && it.key == FieldKind.CARD_EXPIRY.key && it.isFilled() } ?: return ""
+        val raw = f.value.trim()
+        val digits = raw.filter { it.isDigit() }
+        var mm = 0
+        var yy = 0
+        if (raw.contains("/") || raw.contains("-")) {
+            val parts = raw.split("/", "-").map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.size == 2) {
+                mm = parts[0].toIntOrNull() ?: 0
+                yy = parts[1].toIntOrNull() ?: 0
+            }
+        } else if (digits.length == 4) {
+            mm = digits.take(2).toIntOrNull() ?: 0
+            yy = digits.takeLast(2).toIntOrNull() ?: 0
+        } else if (digits.length >= 5) {
+            mm = digits.take(2).toIntOrNull() ?: 0
+            yy = digits.takeLast(2).toIntOrNull() ?: 0
+        }
+        if (mm !in 1..12) return ""
+        val year = if (yy < 100) 2000 + yy else yy
+        if (year < 2000 || year > 2100) return ""
+        val cal = Calendar.getInstance()
+        val nowY = cal.get(Calendar.YEAR)
+        val nowM = cal.get(Calendar.MONTH) + 1
+        val label = "%02d/%04d".format(mm, year)
+        return when {
+            year < nowY || (year == nowY && mm < nowM) -> "EXPIRED · $label"
+            year == nowY && mm == nowM -> "EXPIRES THIS MONTH · $label"
+            year == nowY && mm == nowM + 1 -> "EXPIRES NEXT MONTH · $label"
+            else -> ""
+        }
+    }
 
     fun addOptionalFields(profileId: String): Int {
         var n = 0
@@ -863,6 +979,195 @@ class VaultStore private constructor(context: Context) {
         }
     }
 
+    // ---------- plain CSV ----------
+
+    private fun csvCell(s: String): String {
+        val v = s.replace("\"", "\"\"")
+        return if (v.contains(",") || v.contains("\"") || v.contains("\n")) "\"$v\"" else v
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var inQ = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            if (inQ) {
+                if (ch == '"') {
+                    if (i + 1 < line.length && line[i + 1] == '"') {
+                        cur.append('"')
+                        i += 1
+                    } else {
+                        inQ = false
+                    }
+                } else {
+                    cur.append(ch)
+                }
+            } else {
+                when (ch) {
+                    '"' -> inQ = true
+                    ',' -> {
+                        out.add(cur.toString())
+                        cur.setLength(0)
+                    }
+                    else -> cur.append(ch)
+                }
+            }
+            i += 1
+        }
+        out.add(cur.toString())
+        return out
+    }
+
+    fun exportCsv(): String? {
+        return try {
+            val sb = StringBuilder()
+            sb.append("profile,label,value,group,sensitive,matchWords\n")
+            for (f in fields) {
+                if (f.value.isBlank()) continue
+                val p = profiles.firstOrNull { it.id == f.profileId }?.name ?: ""
+                sb.append(csvCell(p)).append(",").append(csvCell(f.label)).append(",").append(csvCell(f.value)).append(",")
+                    .append(csvCell(f.group)).append(",").append(if (f.sensitive) "1" else "0").append(",")
+                    .append(csvCell(f.matchWords)).append("\n")
+            }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val file = File(exportDir, "autofill-fields-$stamp.csv")
+            file.writeText(sb.toString())
+            addLog("CSV EXPORTED", file.name)
+            awardEgg("csv_export")
+            save()
+            lastMsg = "CSV exported · plain text"
+            file.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun importCsv(raw: String): Int? {
+        if (raw.isBlank()) return null
+        val lines = raw.replace("\r", "").split("\n").filter { it.isNotBlank() }
+        if (lines.isEmpty()) return null
+        var count = 0
+        var start = 0
+        val head = lines[0].lowercase()
+        if (head.contains("label") && head.contains("value")) start = 1
+        val fallbackPid = activeProfileId.ifBlank { profiles.firstOrNull()?.id ?: return null }
+        for (i in start until lines.size) {
+            val cells = parseCsvLine(lines[i])
+            if (cells.size < 2) continue
+            val profileName: String
+            val label: String
+            val value: String
+            var group = "Custom"
+            var words = ""
+            var sensitive = false
+            if (cells.size >= 3) {
+                profileName = cells[0].trim()
+                label = cells[1].trim()
+                value = cells[2].trim()
+                if (cells.size > 3) group = cells[3].trim().ifBlank { "Custom" }
+                if (cells.size > 4) sensitive = cells[4].trim() == "1" || cells[4].trim().equals("true", true)
+                if (cells.size > 5) words = cells[5].trim()
+            } else {
+                profileName = ""
+                label = cells[0].trim()
+                value = cells[1].trim()
+            }
+            if (label.isBlank() || value.isBlank()) continue
+            val pid = profiles.firstOrNull { it.name.equals(profileName, true) }?.id ?: fallbackPid
+            val kind = FieldKind.values().firstOrNull {
+                it.label.equals(label, true) || it.key.equals(label.replace(" ", "_"), true)
+            }
+            val builtin = if (kind != null) fields.firstOrNull { it.profileId == pid && it.builtin && it.key == kind.key } else null
+            if (builtin != null) {
+                if (builtin.value.isBlank()) {
+                    builtin.value = value
+                    count += 1
+                }
+            } else if (fields.none { it.profileId == pid && !it.builtin && it.label.equals(label, true) }) {
+                val grp = if (group in FIELD_GROUPS) group else "Custom"
+                fields.add(
+                    FillField(
+                        id = UUID.randomUUID().toString(),
+                        profileId = pid,
+                        key = "custom",
+                        label = label,
+                        value = value,
+                        group = grp,
+                        colorIdx = 4,
+                        sensitive = sensitive,
+                        matchWords = words,
+                        builtin = false
+                    )
+                )
+                count += 1
+            }
+        }
+        if (count > 0) {
+            addLog("CSV IMPORTED", "$count row(s)")
+            awardEgg("csv_import")
+            save()
+            lastMsg = "Imported $count row(s) from CSV"
+        } else {
+            lastMsg = "Nothing new in that CSV"
+        }
+        return count
+    }
+
+    // ---------- redacted card as a PNG ----------
+
+    fun renderCardPng(): String? {
+        return try {
+            val text = redactedCard()
+            val lines = text.split("\n")
+            val w = 1080
+            val pad = 56
+            val lineH = 46
+            val h = pad * 2 + 120 + lines.size * lineH
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val cv = android.graphics.Canvas(bmp)
+            cv.drawColor(android.graphics.Color.parseColor("#080D1A"))
+            val frame = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#39C6FF")
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = 4f
+            }
+            cv.drawRect(24f, 24f, (w - 24).toFloat(), (h - 24).toFloat(), frame)
+            val gold = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#F4C95D")
+                textSize = 42f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                isAntiAlias = true
+            }
+            cv.drawText("AUTOFILL · SAFE CARD", pad.toFloat(), pad + 34f, gold)
+            val body = android.graphics.Paint().apply {
+                color = android.graphics.Color.parseColor("#EAF4FF")
+                textSize = 28f
+                typeface = android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.NORMAL)
+                isAntiAlias = true
+            }
+            var y = pad + 104f
+            for (ln in lines) {
+                cv.drawText(ln.take(48), pad.toFloat(), y, body)
+                y += lineH
+            }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val file = File(exportDir, "autofill-card-$stamp.png")
+            val out = FileOutputStream(file)
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            out.close()
+            bmp.recycle()
+            addLog("CARD IMAGE", file.name)
+            awardEgg("card_png")
+            save()
+            lastMsg = "Card image ready"
+            file.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     // ---------- autofill service callbacks ----------
 
     fun recordFill(profileName: String, keys: List<String>, packageName: String) {
@@ -1028,6 +1333,8 @@ class VaultStore private constructor(context: Context) {
             }
             val ar = inner.optJSONObject("appRules")
             if (ar != null) for (k in ar.keys()) appRules[k] = ar.optString(k, "ASK")
+            val dr = inner.optJSONObject("domainRules")
+            if (dr != null) for (k in dr.keys()) domainRules[k] = dr.optString(k, "ASK")
             if (profiles.isNotEmpty() && profiles.none { it.id == activeProfileId }) activeProfileId = profiles[0].id
             if (count > 0) awardEgg("import_1")
             save()

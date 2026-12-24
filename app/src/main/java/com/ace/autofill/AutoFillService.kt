@@ -99,7 +99,15 @@ class AutoFillService : AutofillService() {
             } catch (_: Throwable) {
                 ""
             }
-            val rule = if (pkg.isNotBlank()) store.appRule(pkg) else "ASK"
+            val domain = try {
+                structure.webDomain?.toString() ?: ""
+            } catch (_: Throwable) {
+                ""
+            }
+            if (domain.isNotBlank()) store.main.post { store.recordDomain(domain) }
+            val domRule = if (domain.isNotBlank()) store.domainRule(domain) else ""
+            val appRuleMode = if (pkg.isNotBlank()) store.appRule(pkg) else "ASK"
+            val rule = if (domRule.isNotBlank()) domRule else appRuleMode
             if (rule == "OFF") {
                 callback.onSuccess(null)
                 return
@@ -118,13 +126,17 @@ class AutoFillService : AutofillService() {
                     picked.add(Pair(n.id, field.value))
                 }
                 if (picked.isEmpty()) continue
+                val card4 = store.fields.firstOrNull { it.profileId == profile.id && it.key == FieldKind.CARD_NUMBER.key && it.isFilled() }
+                    ?.value?.filter { it.isDigit() }?.takeLast(4)
+                val cardTail = if (!card4.isNullOrEmpty()) " · •••• $card4" else ""
+                val siteTail = if (domain.isNotBlank()) " · ${store.normDomain(domain)}" else ""
                 val rv = RemoteViews(packageName, R.layout.autofill_dataset)
                 if (quick) {
-                    rv.setTextViewText(R.id.dataset_text, "QUICK FILL · ${profile.name} · ${picked.size} field(s)")
-                    rv.setTextViewText(R.id.dataset_sub, "QUICK FILL ON THIS APP · TAP TO APPLY")
+                    rv.setTextViewText(R.id.dataset_text, "QUICK FILL · ${profile.name} · ${picked.size} field(s)$cardTail")
+                    rv.setTextViewText(R.id.dataset_sub, "QUICK FILL ON THIS ${if (domain.isNotBlank()) "SITE${siteTail}" else "APP"} · TAP TO APPLY")
                 } else {
-                    rv.setTextViewText(R.id.dataset_text, "AutoFill · ${profile.name} · ${picked.size} field(s)")
-                    rv.setTextViewText(R.id.dataset_sub, "TAP TO FILL · NEVER AUTOMATIC")
+                    rv.setTextViewText(R.id.dataset_text, "AutoFill · ${profile.name} · ${picked.size} field(s)$cardTail")
+                    rv.setTextViewText(R.id.dataset_sub, "TAP TO FILL · NEVER AUTOMATIC${if (domain.isNotBlank()) siteTail else ""}")
                 }
                 val b = Dataset.Builder(rv)
                 for ((aid, value) in picked) {

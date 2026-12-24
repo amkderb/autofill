@@ -716,7 +716,7 @@ check_any "settings app rules entry" "APP RULES (" $SET_XMLS
 check_any "settings last backup line" "Last backup:" $SET_XMLS
 check_any "settings backup entry" "ENCRYPTED BACKUP" $SET_XMLS
 check_any "settings clear all" "CLEAR ALL FIELDS" $SET_XMLS
-check_any "settings version" "AUTOFILL v1.2" $SET_XMLS
+check_any "settings version" "AUTOFILL v1.3" $SET_XMLS
 
 # toggle autofill off and on
 scroll_top
@@ -740,7 +740,7 @@ dump_ui 28-eggs
 check "eggs log header" "EGG OF THE DAY" "$OUT/28-eggs.xml"
 check "eggs log hint" "HINT:" "$OUT/28-eggs.xml"
 check "eggs log locked" "???" "$OUT/28-eggs.xml"
-check "eggs log count" "/147" "$OUT/28-eggs.xml"
+check "eggs log count" "/153" "$OUT/28-eggs.xml"
 tap_text "← BACK" exact || true
 sleep 2
 

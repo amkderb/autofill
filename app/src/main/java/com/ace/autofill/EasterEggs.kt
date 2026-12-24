@@ -152,7 +152,13 @@ object Eggs {
         Egg("rule_set", "App Rule Set", "Pick a rule for an app"),
         Egg("bio_copy", "Print to Copy", "Turn on fingerprint before copying"),
         Egg("search_all", "Cross Vault Search", "Search across every profile"),
-        Egg("log_filter", "Log Filter", "Filter the activity log")
+        Egg("log_filter", "Log Filter", "Filter the activity log"),
+        Egg("profile_moved", "Profile Shuffler", "Move a profile up or down"),
+        Egg("profile_note", "Profile Keeper", "Save a note on a profile"),
+        Egg("domain_rule", "Site Rule", "Pick an autofill rule for a browser site"),
+        Egg("csv_export", "CSV Exporter", "Export your fields as a plain CSV"),
+        Egg("csv_import", "CSV Importer", "Import fields from a CSV"),
+        Egg("card_png", "Card Artist", "Share the redacted card as an image")
     )
 
     val funLines = listOf(
