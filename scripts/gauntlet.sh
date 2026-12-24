@@ -105,16 +105,16 @@ scroll_top() {
 # Scroll the FIELDS list itself to its top. Unlike scroll_top this stays inside the list
 # area (y 50% -> 33%), so it still works while the keyboard shrinks the window.
 list_top() {
-  for _i in 1 2 3 4 5; do
-    adb shell input swipe $((W / 2)) $((H * 50 / 100)) $((W / 2)) $((H * 33 / 100)) 220 || true
+  for _i in 1 2 3 4 5 6 7; do
+    adb shell input swipe $((W / 2)) $((H * 42 / 100)) $((W / 2)) $((H * 34 / 100)) 220 || true
   done
   sleep 2
 }
 
 # One short drag up inside the list area, to see rows just below the keyboard fold.
 list_nudge() {
-  adb shell input swipe $((W / 2)) $((H * 52 / 100)) $((W / 2)) $((H * 36 / 100)) 300 || true
-  sleep 1
+  adb shell input swipe $((W / 2)) $((H * 44 / 100)) $((W / 2)) $((H * 38 / 100)) 300 || true
+  sleep 2
 }
 
 tap_text() {
@@ -424,7 +424,9 @@ sleep 1
 tap_scroll "SAVE VALUE" 5 || true
 sleep 2
 dump_ui 10-phone
-check "phone saved value" "+201158161000" "$OUT/10-phone.xml"
+list_nudge
+dump_ui 10b-phone
+check_any "phone saved value" "+201158161000" "$OUT/10-phone.xml" "$OUT/10b-phone.xml"
 check "phone count 3" "3 / 15 FILLED" "$OUT/10-phone.xml"
 
 # ---------- 3. sensitive mask + copy ----------
@@ -501,7 +503,7 @@ dump_ui 15b-empty-search
 check_any "main learned button" "LEARNED FIELDS (0)" "$OUT/15-empty-search.xml" "$OUT/15b-empty-search.xml"
 tap_text "CLEAR" exact || true
 sleep 1
-scroll_top
+list_top
 sleep 1
 tap_scroll "CONTACT" 3 || true
 sleep 2
@@ -512,7 +514,7 @@ tap_scroll "ALL" 3 || true
 sleep 2
 
 # ---------- 5. profile switching ----------
-scroll_top
+list_top
 sleep 1
 tap_top_text "SCHOOL" || true
 sleep 2
@@ -543,7 +545,7 @@ sleep 1
 scroll_top
 sleep 1
 tap_scroll "ADD PROFILE" 6 || true
-sleep 2
+sleep 4
 dump_ui 20-profile-added
 check "profile added banner" "Profile added: Work" "$OUT/20-profile-added.xml"
 check "profile count 3" "3 PROFILE(S)" "$OUT/20-profile-added.xml"
@@ -605,11 +607,16 @@ list_top
 dump_ui 22i-extras-card
 list_nudge
 dump_ui 22i2-extras-card
-CARD_XMLS="$OUT/22i-extras-card.xml $OUT/22i2-extras-card.xml"
+list_nudge
+dump_ui 22i3-extras-card
+list_nudge
+dump_ui 22i4-extras-card
+CARD_XMLS="$OUT/22i-extras-card.xml $OUT/22i2-extras-card.xml $OUT/22i3-extras-card.xml $OUT/22i4-extras-card.xml"
 check_any "extras cardholder" "CARDHOLDER NAME" $CARD_XMLS
 check_any "extras card number" "CARD NUMBER" $CARD_XMLS
 check_any "extras card cvv" "CARD CVV" $CARD_XMLS
 list_top
+list_nudge
 tap_text "CARD NUMBER" exact || true
 sleep 2
 dump_ui 22j-card-edit
@@ -625,6 +632,7 @@ check "card saved banner" "Saved Card number" "$OUT/22k-card-saved.xml"
 type_in_field "Search fields" "card" 3
 sleep 1.5
 list_top
+list_nudge
 dump_ui 22l-card-search
 check "card masked in list" "•••• 1234" "$OUT/22l-card-search.xml"
 check "core count unchanged by extras" "4 / 15 FILLED" "$OUT/22l-card-search.xml"
