@@ -391,7 +391,7 @@ sleep 1
 scroll_top
 sleep 1
 tap_scroll "SAVE VALUE" 5 || true
-sleep 2
+sleep 1
 dump_ui 08-saved
 check "saved banner" "Saved Full name" "$OUT/08-saved.xml"
 check "saved count 1" "1 / 15 FILLED" "$OUT/08-saved.xml"
