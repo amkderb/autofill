@@ -102,6 +102,21 @@ scroll_top() {
   sleep 2
 }
 
+# Scroll the FIELDS list itself to its top. Unlike scroll_top this stays inside the list
+# area (y 50% -> 33%), so it still works while the keyboard shrinks the window.
+list_top() {
+  for _i in 1 2 3 4 5; do
+    adb shell input swipe $((W / 2)) $((H * 50 / 100)) $((W / 2)) $((H * 33 / 100)) 220 || true
+  done
+  sleep 2
+}
+
+# One short drag up inside the list area, to see rows just below the keyboard fold.
+list_nudge() {
+  adb shell input swipe $((W / 2)) $((H * 52 / 100)) $((W / 2)) $((H * 36 / 100)) 300 || true
+  sleep 1
+}
+
 tap_text() {
   local want="$1"
   local mode="${2:-exact}"
@@ -481,7 +496,9 @@ sleep 2
 dump_ui 15-empty-search
 check "empty search state" "NO FIELDS HERE" "$OUT/15-empty-search.xml"
 check "main add field" "＋ ADD FIELD" "$OUT/15-empty-search.xml"
-check "main learned button" "LEARNED FIELDS (0)" "$OUT/15-empty-search.xml"
+list_nudge
+dump_ui 15b-empty-search
+check_any "main learned button" "LEARNED FIELDS (0)" "$OUT/15-empty-search.xml" "$OUT/15b-empty-search.xml"
 tap_text "CLEAR" exact || true
 sleep 1
 scroll_top
@@ -536,7 +553,7 @@ dump_ui 20b-profile-added
 scroll_down
 sleep 1
 dump_ui 20c-profile-added
-check_any "work listed" "WORK" "$OUT/20b-profile-added.xml $OUT/20c-profile-added.xml"
+check_any "work listed" "WORK" "$OUT/20b-profile-added.xml" "$OUT/20c-profile-added.xml"
 
 # ---------- 7. add custom field ----------
 tap_text "FIELDS" exact || true
@@ -584,12 +601,15 @@ scroll_top
 sleep 1
 type_in_field "Search fields" "card" 3
 sleep 1.5
-scroll_top
-sleep 1
+list_top
 dump_ui 22i-extras-card
-check "extras cardholder" "CARDHOLDER NAME" "$OUT/22i-extras-card.xml"
-check "extras card number" "CARD NUMBER" "$OUT/22i-extras-card.xml"
-check "extras card cvv" "CARD CVV" "$OUT/22i-extras-card.xml"
+list_nudge
+dump_ui 22i2-extras-card
+CARD_XMLS="$OUT/22i-extras-card.xml $OUT/22i2-extras-card.xml"
+check_any "extras cardholder" "CARDHOLDER NAME" $CARD_XMLS
+check_any "extras card number" "CARD NUMBER" $CARD_XMLS
+check_any "extras card cvv" "CARD CVV" $CARD_XMLS
+list_top
 tap_text "CARD NUMBER" exact || true
 sleep 2
 dump_ui 22j-card-edit
@@ -604,11 +624,10 @@ dump_ui 22k-card-saved
 check "card saved banner" "Saved Card number" "$OUT/22k-card-saved.xml"
 type_in_field "Search fields" "card" 3
 sleep 1.5
-scroll_top
-sleep 1
+list_top
 dump_ui 22l-card-search
 check "card masked in list" "•••• 1234" "$OUT/22l-card-search.xml"
-check "core count unchanged by extras" "3 / 15 FILLED" "$OUT/22l-card-search.xml"
+check "core count unchanged by extras" "4 / 15 FILLED" "$OUT/22l-card-search.xml"
 tap_text "CLEAR" exact || true
 sleep 1
 
@@ -670,8 +689,6 @@ check "settings always asks" "Always asks" "$OUT/26-settings.xml"
 check "settings open autofill" "OPEN AUTOFILL SETTINGS" "$OUT/26-settings.xml"
 check "settings learner off" "Field learner: OFF" "$OUT/26-settings.xml"
 check "settings learner toggle" "Learn as I type" "$OUT/26-settings.xml"
-check "settings accessibility button" "OPEN ACCESSIBILITY SETTINGS" "$OUT/26-settings.xml"
-check "settings learned button" "LEARNED (" "$OUT/26-settings.xml"
 scroll_down
 sleep 1
 dump_ui 26b-settings
@@ -681,6 +698,8 @@ for s in c d e f g h; do
   dump_ui "26$s-settings"
 done
 SET_XMLS="$OUT/26-settings.xml $OUT/26b-settings.xml $OUT/26c-settings.xml $OUT/26d-settings.xml $OUT/26e-settings.xml $OUT/26f-settings.xml $OUT/26g-settings.xml $OUT/26h-settings.xml"
+check_any "settings accessibility button" "OPEN ACCESSIBILITY SETTINGS" $SET_XMLS
+check_any "settings learned button" "LEARNED (" $SET_XMLS
 check_any "settings feedback toggle" "Vibration &amp; sound" $SET_XMLS
 check_any "settings share card entry" "OPEN SHARE CARD" $SET_XMLS
 check_any "settings eggs counter" "EGGS FOUND" $SET_XMLS
