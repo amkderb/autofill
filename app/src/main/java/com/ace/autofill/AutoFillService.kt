@@ -20,7 +20,8 @@ class AutoFillService : AutofillService() {
         val id: AutofillId,
         val signal: String,
         val text: String,
-        val password: Boolean
+        val password: Boolean,
+        val webDomain: String = ""
     )
 
     private fun collect(structure: AssistStructure): List<ParsedNode> {
@@ -41,7 +42,12 @@ class AutoFillService : AutofillService() {
                     val text = v.text?.toString() ?: ""
                     val signal = "$hint $idEntry $hints $cls".lowercase()
                     val password = signal.contains("password") || cls.contains("Password")
-                    out.add(ParsedNode(aid, signal, text, password))
+                    val wd = try {
+                        v.webDomain?.toString() ?: ""
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    out.add(ParsedNode(aid, signal, text, password, wd))
                 }
                 for (i in 0 until v.childCount) walk(v.getChildAt(i))
             } catch (_: Throwable) {
@@ -99,11 +105,7 @@ class AutoFillService : AutofillService() {
             } catch (_: Throwable) {
                 ""
             }
-            val domain = try {
-                structure.webDomain?.toString() ?: ""
-            } catch (_: Throwable) {
-                ""
-            }
+            val domain = nodes.firstOrNull { it.webDomain.isNotBlank() }?.webDomain ?: ""
             if (domain.isNotBlank()) store.main.post { store.recordDomain(domain) }
             val domRule = if (domain.isNotBlank()) store.domainRule(domain) else ""
             val appRuleMode = if (pkg.isNotBlank()) store.appRule(pkg) else "ASK"
