@@ -105,15 +105,15 @@ scroll_top() {
 # Scroll the FIELDS list itself to its top. Unlike scroll_top this stays inside the list
 # area (y 50% -> 33%), so it still works while the keyboard shrinks the window.
 list_top() {
-  for _i in 1 2 3 4 5 6 7; do
-    adb shell input swipe $((W / 2)) $((H * 42 / 100)) $((W / 2)) $((H * 34 / 100)) 220 || true
+  for _i in 1 2 3 4 5; do
+    adb shell input swipe $((W / 2)) $((H * 40 / 100)) $((W / 2)) $((H * 54 / 100)) 220 || true
   done
   sleep 2
 }
 
 # One short drag up inside the list area, to see rows just below the keyboard fold.
 list_nudge() {
-  adb shell input swipe $((W / 2)) $((H * 44 / 100)) $((W / 2)) $((H * 38 / 100)) 300 || true
+  adb shell input swipe $((W / 2)) $((H * 54 / 100)) $((W / 2)) $((H * 40 / 100)) 300 || true
   sleep 2
 }
 
@@ -545,7 +545,7 @@ sleep 1
 scroll_top
 sleep 1
 tap_scroll "ADD PROFILE" 6 || true
-sleep 4
+sleep 1
 dump_ui 20-profile-added
 check "profile added banner" "Profile added: Work" "$OUT/20-profile-added.xml"
 check "profile count 3" "3 PROFILE(S)" "$OUT/20-profile-added.xml"
@@ -716,7 +716,7 @@ check_any "settings app rules entry" "APP RULES (" $SET_XMLS
 check_any "settings last backup line" "Last backup:" $SET_XMLS
 check_any "settings backup entry" "ENCRYPTED BACKUP" $SET_XMLS
 check_any "settings clear all" "CLEAR ALL FIELDS" $SET_XMLS
-check_any "settings version" "AUTOFILL v1.1" $SET_XMLS
+check_any "settings version" "AUTOFILL v1.2" $SET_XMLS
 
 # toggle autofill off and on
 scroll_top

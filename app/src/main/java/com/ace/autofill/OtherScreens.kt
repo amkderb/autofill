@@ -377,7 +377,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("AUTOFILL v1.1", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("AUTOFILL v1.2", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("System interface · on-phone only · no internet permission · no account · never Google Play", color = C.Dim, fontSize = 9.sp, textAlign = TextAlign.Center)
                     Text("// every field already knows its place", color = C.Dim, fontSize = 9.sp)
                 }

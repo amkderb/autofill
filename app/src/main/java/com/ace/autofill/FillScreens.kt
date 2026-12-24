@@ -216,6 +216,8 @@ fun FieldsScreen(
         Spacer(Modifier.height(4.dp))
 
         val q = query.trim()
+        val listScroll = rememberScrollState()
+        LaunchedEffect(q, groupFilter, allProfiles, activeId) { listScroll.scrollTo(0) }
         val across = allProfiles && q.isNotEmpty()
         val pool = if (across) store.fields.toList() else store.fieldsOf(activeId)
         val list = pool.filter { f ->
@@ -223,7 +225,7 @@ fun FieldsScreen(
                 (q.isEmpty() || f.label.contains(q, true) || f.value.contains(q, true) || f.matchWords.contains(q, true))
         }
         fun tagOf(f: FillField): String = if (across) (store.profiles.firstOrNull { it.id == f.profileId }?.name ?: "") else ""
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(listScroll).padding(bottom = 24.dp)) {
             if (store.filledCount(activeId) == 0 && q.isEmpty() && groupFilter == "ALL") {
                 KCard(accent = C.Gold) {
                     Column(
