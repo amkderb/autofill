@@ -1,5 +1,7 @@
 package com.ace.autofill
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -72,6 +74,7 @@ fun FieldsScreen(
     onOpen: (String) -> Unit,
     onAdd: () -> Unit,
     onLearn: () -> Unit,
+    onPaste: () -> Unit,
     onShare: () -> Unit,
     onBackup: () -> Unit
 ) {
@@ -179,6 +182,19 @@ fun FieldsScreen(
                     Column(Modifier.weight(1f)) {
                         Text("CARD EXPIRY WARNING", color = C.Orange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(expiryWarn, color = C.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        val recent = store.recentFields(6)
+        if (recent.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            SectionTitle("QUICK COPY", right = "${recent.size} recent", color = C.Mint)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 2.dp)) {
+                for (rf in recent) {
+                    PChip("${rf.label.uppercase()} · ${rf.masked().take(18)}", false, C.Mint) {
+                        store.awardEgg("quick_copy")
+                        store.copyField(rf.id)
                     }
                 }
             }
@@ -306,6 +322,8 @@ fun FieldsScreen(
             }
             Spacer(Modifier.height(8.dp))
             PGhostButton("LEARNED FIELDS (${store.candidates.size})", modifier = Modifier.fillMaxWidth(), fg = C.Gold) { onLearn() }
+            Spacer(Modifier.height(8.dp))
+            PGhostButton("PASTE DETAILS", modifier = Modifier.fillMaxWidth(), fg = C.Mint) { onPaste() }
             if (!store.hasOptionalFields(activeId)) {
                 Spacer(Modifier.height(8.dp))
                 PGhostButton("＋ ADD CARD & ADDRESS FIELDS", modifier = Modifier.fillMaxWidth(), fg = C.Mint) {
@@ -440,6 +458,15 @@ fun FieldEditScreen(store: VaultStore, id: String, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(10.dp))
                 KField(value, { value = it }, "Value", "Field value", secret = f.sensitive)
+                val valueCheck = if (f.builtin) FieldMatcher.checkValue(f.key, value) else ""
+                if (valueCheck.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(valueCheck, color = C.Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (f.builtin && f.key == FieldKind.BIRTHDAY.key && value.trim().isNotEmpty() && valueCheck.isEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Split forms get day, month and year filled separately", color = C.Mint, fontSize = 10.sp)
+                }
                 Spacer(Modifier.height(8.dp))
                 PButton("SAVE VALUE", modifier = Modifier.fillMaxWidth()) {
                     store.setFieldValue(f.id, value)
@@ -717,6 +744,56 @@ fun PallyShareScreen(store: VaultStore, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             Text("The full values never leave the vault here. The active profile is ${store.activeProfile()?.name ?: "-"}; switch profile on the FIELDS tab to make another card.", color = C.Dim, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+fun PasteDetailsScreen(store: VaultStore, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var raw by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    val profile = store.activeProfile()
+    Column(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 12.dp)) {
+        ScreenHeader("PASTE DETAILS", onBack = onBack, right = (profile?.name ?: "").uppercase())
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            KCard(accent = C.Mint) {
+                Text("[FORM BLOCK]", color = C.Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(6.dp))
+                Text("Paste a block of Label: value lines (one per line) and AutoFill fills matching fields in ${profile?.name ?: "this profile"}. Unknown labels become custom fields. Fields already filled are left alone.", color = C.Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp))
+                KField(raw, { raw = it; msg = "" }, "Paste details field", "Paste details field", multiline = true)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    PGhostButton("IMPORT FROM CLIPBOARD", modifier = Modifier.weight(1f), fg = C.Gold) {
+                        try {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
+                            if (text.isBlank()) {
+                                msg = "Clipboard is empty"
+                            } else {
+                                raw = text.take(4000)
+                                msg = "Pasted ${text.length} characters"
+                            }
+                        } catch (_: Throwable) {
+                            msg = "Couldn't read the clipboard"
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                PButton("IMPORT BLOCK", modifier = Modifier.fillMaxWidth()) {
+                    msg = store.importBlock(raw)
+                    if (msg.startsWith("Imported")) raw = ""
+                }
+                if (msg.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(msg, color = if (msg.startsWith("Imported")) C.Mint else C.Orange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Example:\nEmail: you@example.com\nPhone: +20 100 000 0000\nPassport: A1234567", color = C.Dim, fontSize = 10.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Imports into the active profile: ${profile?.name ?: "-"}. Switch profile on the FIELDS tab to fill another one.", color = C.Muted, fontSize = 11.sp)
         }
     }
 }

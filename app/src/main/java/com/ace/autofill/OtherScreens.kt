@@ -126,6 +126,8 @@ fun ProfilesScreen(store: VaultStore) {
                         Spacer(Modifier.width(6.dp))
                         SmallBtn("MOVE DOWN", C.Mint) { store.moveProfile(p.id, 1) }
                         Spacer(Modifier.width(6.dp))
+                        SmallBtn("DUPLICATE", C.Violet) { store.duplicateProfile(p.id) }
+                        Spacer(Modifier.width(6.dp))
                         SmallBtn("DELETE", C.Danger) { store.deleteProfile(p.id) }
                     }
                     if (editId == p.id) {
@@ -169,7 +171,7 @@ fun ActivityScreen(store: VaultStore) {
     var filter by remember { mutableStateOf("ALL") }
     val entries = store.log.filter { e ->
         when (filter) {
-            "FILLED" -> e.action == "FILLED"
+            "SUGGESTED" -> e.action == "SUGGESTED"
             "SAVED" -> e.action == "SAVED"
             "COPIED" -> e.action == "COPIED"
             else -> true
@@ -185,7 +187,7 @@ fun ActivityScreen(store: VaultStore) {
         }
         Text("Autofill & usage log · ${store.log.size} events", color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
-            val filters = listOf("ALL", "FILLED", "SAVED", "COPIED")
+            val filters = listOf("ALL", "SUGGESTED", "SAVED", "COPIED")
             for (f in filters) {
                 PChip(f, filter == f, C.Mint) {
                     filter = f
@@ -193,6 +195,25 @@ fun ActivityScreen(store: VaultStore) {
                 }
             }
         }
+        val offered = store.offerSummary()
+        KCard(accent = C.Violet) {
+            Column(
+                Modifier.fillMaxWidth().combinedClickable(
+                    onClick = { store.awardEgg("usage_view") },
+                    onLongClick = { store.awardEgg("usage_view") }
+                )
+            ) {
+                Text("WHERE AUTOFILL WAS OFFERED", color = C.Violet, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Spacer(Modifier.height(2.dp))
+                if (offered.isEmpty()) {
+                    Text("NO SUGGESTIONS YET · nothing has asked for your details", color = C.Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    Text(offered.take(4).joinToString(" · ") { "${it.first} ${it.second}" }, color = C.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("apps and sites where AutoFill showed a suggestion", color = C.Dim, fontSize = 9.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         if (store.log.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 50.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 VaultIcon(54)
@@ -392,7 +413,7 @@ fun SettingsScreen(store: VaultStore, onNav: (Route) -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("AUTOFILL v1.3", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("AUTOFILL v1.4", color = C.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("System interface · on-phone only · no internet permission · no account · never Google Play", color = C.Dim, fontSize = 9.sp, textAlign = TextAlign.Center)
                     Text("// every field already knows its place", color = C.Dim, fontSize = 9.sp)
                 }

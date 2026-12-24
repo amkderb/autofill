@@ -448,6 +448,7 @@ dump_ui 12-masked-list
 check "masked value in list" "Ah•••d" "$OUT/12-masked-list.xml"
 check_not "full value hidden in list" "Ahmed Mohamed" "$OUT/12-masked-list.xml"
 check "masked badge" "MASKED" "$OUT/12-masked-list.xml"
+check "quick copy row" "QUICK COPY" "$OUT/12-masked-list.xml"
 
 # ---------- 3b. pin, move, note ----------
 tap_scroll "FULL NAME" 4 || true
@@ -667,12 +668,14 @@ sleep 2
 shot 25-activity 1
 dump_ui 25-activity
 check "activity title" "ACTIVITY" "$OUT/25-activity.xml"
+check "activity offered card" "WHERE AUTOFILL WAS OFFERED" "$OUT/25-activity.xml"
+check "activity offered empty" "NO SUGGESTIONS YET" "$OUT/25-activity.xml"
 check "activity log header" "Autofill &amp; usage log" "$OUT/25-activity.xml"
 check "activity saved entry" "SAVED" "$OUT/25-activity.xml"
 check "activity switched entry" "SWITCHED" "$OUT/25-activity.xml"
 check "activity profile added entry" "PROFILE ADDED" "$OUT/25-activity.xml"
 check "activity custom added entry" "CUSTOM ADDED" "$OUT/25-activity.xml"
-tap_text "FILLED" exact || true
+tap_text "SUGGESTED" exact || true
 sleep 1.5
 dump_ui 25b-activity-filled
 check "log filter empty" "NO MATCHING EVENTS" "$OUT/25b-activity-filled.xml"
@@ -716,7 +719,7 @@ check_any "settings app rules entry" "APP RULES (" $SET_XMLS
 check_any "settings last backup line" "Last backup:" $SET_XMLS
 check_any "settings backup entry" "ENCRYPTED BACKUP" $SET_XMLS
 check_any "settings clear all" "CLEAR ALL FIELDS" $SET_XMLS
-check_any "settings version" "AUTOFILL v1.3" $SET_XMLS
+check_any "settings version" "AUTOFILL v1.4" $SET_XMLS
 
 # toggle autofill off and on
 scroll_top
@@ -740,7 +743,7 @@ dump_ui 28-eggs
 check "eggs log header" "EGG OF THE DAY" "$OUT/28-eggs.xml"
 check "eggs log hint" "HINT:" "$OUT/28-eggs.xml"
 check "eggs log locked" "???" "$OUT/28-eggs.xml"
-check "eggs log count" "/153" "$OUT/28-eggs.xml"
+check "eggs log count" "/157" "$OUT/28-eggs.xml"
 tap_text "← BACK" exact || true
 sleep 2
 
@@ -811,6 +814,20 @@ type_pin "123456"
 sleep 3
 dump_ui 34-unlocked
 check "unlocked shows app" "PROFILE: PERSONAL" "$OUT/34-unlocked.xml"
+
+# ---------- 11b. paste details screen ----------
+scroll_top
+sleep 1
+tap_scroll "PASTE DETAILS" 30 || true
+sleep 2
+dump_ui 35-paste
+check "paste title" "PASTE DETAILS" "$OUT/35-paste.xml"
+check "paste example" "Example:" "$OUT/35-paste.xml"
+check "paste block label" "FORM BLOCK" "$OUT/35-paste.xml"
+check "paste clipboard button" "IMPORT FROM CLIPBOARD" "$OUT/35-paste.xml"
+check "paste import button" "IMPORT BLOCK" "$OUT/35-paste.xml"
+tap_text "← BACK" exact || true
+sleep 2
 
 # ---------- 12. on-device storage + service checks ----------
 adb shell run-as $PKG ls files 2>/dev/null | tr -d '\r' > "$OUT/files_ls.txt" || true

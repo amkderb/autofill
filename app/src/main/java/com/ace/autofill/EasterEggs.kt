@@ -158,7 +158,11 @@ object Eggs {
         Egg("domain_rule", "Site Rule", "Pick an autofill rule for a browser site"),
         Egg("csv_export", "CSV Exporter", "Export your fields as a plain CSV"),
         Egg("csv_import", "CSV Importer", "Import fields from a CSV"),
-        Egg("card_png", "Card Artist", "Share the redacted card as an image")
+        Egg("card_png", "Card Artist", "Share the redacted card as an image"),
+        Egg("paste_import", "Block Importer", "Import details pasted as Label: value lines"),
+        Egg("quick_copy", "Quick Copier", "Copy a value from the quick copy row"),
+        Egg("profile_dup", "Profile Twin", "Duplicate a profile"),
+        Egg("usage_view", "Trail Watcher", "Tap where AutoFill was offered")
     )
 
     val funLines = listOf(

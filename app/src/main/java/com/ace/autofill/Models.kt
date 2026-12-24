@@ -99,6 +99,8 @@ data class FillField(
     }
 }
 
+data class BirthdayParts(val day: String, val month: String, val monthName: String, val year: String)
+
 data class Candidate(
     val id: String,
     var label: String,
@@ -180,5 +182,60 @@ object VaultUtil {
         if (looksLikeUrl(value)) return FieldKind.WEBSITE.key
         if (looksLikePhone(value)) return FieldKind.PHONE.key
         return FieldKind.FULL_NAME.key
+    }
+
+    private val MONTH_NAMES = listOf(
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    )
+
+    // Reads a saved birthday in the formats people type: 28/08/2012, 2012-08-28, 28 August 2012.
+    fun parseBirthday(raw: String): BirthdayParts? {
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        fun make(d: Int, m: Int, y0: Int): BirthdayParts? {
+            if (d !in 1..31 || m !in 1..12) return null
+            val y = if (y0 < 100) (if (y0 < 30) 2000 + y0 else 1900 + y0) else y0
+            if (y !in 1900..2100) return null
+            return BirthdayParts("%02d".format(d), "%02d".format(m), MONTH_NAMES[m - 1], y.toString())
+        }
+        val lower = s.lowercase().replace(",", " ")
+        val namedMonth = MONTH_NAMES.indexOfFirst { lower.contains(it.lowercase()) }
+        if (namedMonth >= 0) {
+            val nums = lower.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() }.filter { it > 0 }
+            var day = 0
+            var year = 0
+            for (n in nums) {
+                if (n in 1..31 && day == 0) day = n
+                else if (n > 31) year = n
+                else if (day == 0) day = n
+            }
+            if (day != 0 && year != 0) return make(day, namedMonth + 1, year)
+        }
+        val nums = s.split(Regex("[^0-9]+")).mapNotNull { it.toIntOrNull() }.filter { it > 0 }
+        if (nums.size >= 3) {
+            val a = nums[0]
+            val b = nums[1]
+            val c = nums[2]
+            if (a > 31) return make(c, b, a)
+            return make(a, b, c)
+        }
+        return null
+    }
+
+    fun luhnOk(digits: String): Boolean {
+        if (digits.length < 12 || digits.any { !it.isDigit() }) return false
+        var sum = 0
+        var alt = false
+        for (i in digits.length - 1 downTo 0) {
+            var n = digits[i] - '0'
+            if (alt) {
+                n *= 2
+                if (n > 9) n -= 9
+            }
+            sum += n
+            alt = !alt
+        }
+        return sum % 10 == 0
     }
 }

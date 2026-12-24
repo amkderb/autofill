@@ -154,4 +154,35 @@ object FieldMatcher {
             else -> if (v.length > 5) v.take(2) + "•••" + v.takeLast(1) else v.take(1) + "•••"
         }
     }
+
+    // Live sanity check for a value about to be saved. Empty means no complaint.
+    fun checkValue(key: String, value: String): String {
+        val v = value.trim()
+        if (v.isEmpty()) return ""
+        return when (key) {
+            FieldKind.EMAIL.key -> if (VaultUtil.looksLikeEmail(v)) "" else "Check: that doesn't look like an email"
+            FieldKind.PHONE.key, FieldKind.PARENT_PHONE.key -> if (VaultUtil.looksLikePhone(v)) "" else "Check: that doesn't look like a phone number"
+            FieldKind.WEBSITE.key -> if (VaultUtil.looksLikeUrl(v) || v.contains(".")) "" else "Check: that doesn't look like a website"
+            FieldKind.CARD_NUMBER.key -> {
+                val d = v.filter { it.isDigit() }
+                when {
+                    d.length !in 13..19 -> "Check: card numbers have 13 to 19 digits"
+                    !VaultUtil.luhnOk(d) -> "Check: card number fails the checksum - one digit may be off"
+                    else -> ""
+                }
+            }
+            FieldKind.CARD_EXPIRY.key -> {
+                val parts = v.split("/", "-", " ").map { it.trim() }.filter { it.isNotEmpty() }
+                val digits = v.filter { it.isDigit() }
+                var mm = 0
+                if (parts.size == 2) mm = parts[0].toIntOrNull() ?: 0
+                else if (digits.length == 4) mm = digits.take(2).toIntOrNull() ?: 0
+                if (mm !in 1..12) "Check: expiry should look like MM/YY" else ""
+            }
+            FieldKind.CARD_CVV.key -> if (v.length in 3..4 && v.all { it.isDigit() }) "" else "Check: CVV is 3 or 4 digits"
+            FieldKind.IBAN.key -> if (v.replace(" ", "").length >= 15) "" else "Check: IBAN looks short"
+            FieldKind.BIRTHDAY.key -> if (VaultUtil.parseBirthday(v) != null) "" else "Check: use DD/MM/YYYY so forms can split it"
+            else -> ""
+        }
+    }
 }

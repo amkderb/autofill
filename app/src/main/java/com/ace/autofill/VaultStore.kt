@@ -499,20 +499,26 @@ class VaultStore private constructor(context: Context) {
     }
 
     fun appLabel(pkg: String): String {
-        if (pkg.isBlank()) return "a form"
+        val raw = pkg.trim()
+        if (raw.isBlank()) return "a form"
+        if (raw.contains("|")) {
+            val site = raw.substringAfter("|").trim()
+            if (site.isNotBlank()) return site
+            return appLabel(raw.substringBefore("|"))
+        }
         return try {
             val pm = app.packageManager
-            val ai = pm.getApplicationInfo(pkg, 0)
+            val ai = pm.getApplicationInfo(raw, 0)
             pm.getApplicationLabel(ai).toString()
         } catch (_: Throwable) {
-            pkg
+            raw
         }
     }
 
     fun knownAppPackages(): List<String> {
         val out = LinkedHashSet<String>()
         for (k in appRules.keys) out.add(k)
-        for (e in log) if (e.pkg.isNotBlank()) out.add(e.pkg)
+        for (e in log) if (e.pkg.isNotBlank()) out.add(e.pkg.substringBefore("|"))
         for (c in candidates) if (c.pkg.isNotBlank()) out.add(c.pkg)
         return out.toList()
     }
@@ -637,6 +643,42 @@ class VaultStore private constructor(context: Context) {
         return true
     }
 
+    fun duplicateProfile(id: String): Profile? {
+        val src = profiles.firstOrNull { it.id == id } ?: return null
+        var base = "${src.name} copy"
+        var n = 2
+        while (profiles.any { it.name.equals(base, true) }) {
+            base = "${src.name} copy $n"
+            n += 1
+        }
+        val copy = Profile(UUID.randomUUID().toString(), base, src.colorIdx, System.currentTimeMillis(), src.icon, src.note)
+        profiles.add(copy)
+        for (f in fields.filter { it.profileId == src.id }) {
+            fields.add(
+                FillField(
+                    id = UUID.randomUUID().toString(),
+                    profileId = copy.id,
+                    key = f.key,
+                    label = f.label,
+                    value = f.value,
+                    group = f.group,
+                    colorIdx = f.colorIdx,
+                    sensitive = f.sensitive,
+                    matchWords = f.matchWords,
+                    builtin = f.builtin,
+                    optional = f.optional,
+                    pinned = f.pinned,
+                    note = f.note
+                )
+            )
+        }
+        addLog("PROFILE DUPLICATED", base)
+        awardEgg("profile_dup")
+        save()
+        lastMsg = "Duplicated as $base"
+        return copy
+    }
+
     // ---------- fields ----------
 
     fun fieldsOf(profileId: String): List<FillField> = fields.filter { it.profileId == profileId }
@@ -646,6 +688,23 @@ class VaultStore private constructor(context: Context) {
     fun findField(id: String): FillField? = fields.firstOrNull { it.id == id }
 
     fun filledCount(profileId: String): Int = fields.count { it.profileId == profileId && it.isFilled() && !it.optional }
+
+    fun recentFields(limit: Int = 6): List<FillField> {
+        val pid = activeProfile()?.id ?: return emptyList()
+        return fields.filter { it.profileId == pid && it.isFilled() && it.lastUsedAt != null }
+            .sortedByDescending { it.lastUsedAt ?: 0L }
+            .take(limit)
+    }
+
+    fun offerSummary(): List<Pair<String, Int>> {
+        val counts = LinkedHashMap<String, Int>()
+        for (e in log) {
+            if (e.action != "SUGGESTED") continue
+            val where = appLabel(e.pkg).uppercase()
+            counts[where] = (counts[where] ?: 0) + 1
+        }
+        return counts.entries.sortedByDescending { it.value }.map { Pair(it.key, it.value) }
+    }
 
     fun builtinCount(profileId: String): Int = fields.count { it.profileId == profileId && it.builtin && !it.optional }
 
@@ -1115,6 +1174,92 @@ class VaultStore private constructor(context: Context) {
         return count
     }
 
+    // Label: value lines pasted from a clipboard block. Built-in labels fill their empty fields,
+    // unknown labels become custom fields, and anything already filled is left alone.
+    fun importBlock(raw: String): String {
+        val pid = activeProfile()?.id ?: return "No profile to import into"
+        if (raw.isBlank()) return "Paste some lines like Email: you@example.com"
+        var filled = 0
+        var added = 0
+        var skipped = 0
+        val lines = raw.replace("\r", "").split("\n")
+        for (line0 in lines) {
+            var line = line0.trim()
+            if (line.isEmpty()) continue
+            while (line.isNotEmpty() && (line.startsWith("-") || line.startsWith("•") || line.startsWith("*"))) {
+                line = line.substring(1).trim()
+            }
+            val sep = listOf(line.indexOf(":"), line.indexOf("=")).filter { it > 0 }.minOrNull() ?: continue
+            val label = line.substring(0, sep).trim()
+            val value = line.substring(sep + 1).trim()
+            if (label.isBlank() || value.isBlank()) continue
+            val cleanVal = value.take(300)
+            val kind = FieldKind.values().firstOrNull { it.label.equals(label, true) }
+                ?: FieldKind.values().firstOrNull { it.key.equals(label.lowercase().replace(" ", "_").replace("-", "_"), true) }
+            val key = kind?.key ?: FieldMatcher.matchKey(label.lowercase())
+            val builtinKind = if (key != null) FieldKind.byKey(key) else null
+            if (builtinKind != null) {
+                var f = fields.firstOrNull { it.profileId == pid && it.builtin && it.key == builtinKind.key }
+                if (f == null && builtinKind.key in FieldKind.OPTIONAL_KEYS) {
+                    addOptionalFields(pid)
+                    f = fields.firstOrNull { it.profileId == pid && it.builtin && it.key == builtinKind.key }
+                }
+                if (f == null) {
+                    skipped += 1
+                    continue
+                }
+                if (f.value.isBlank()) {
+                    f.value = cleanVal
+                    filled += 1
+                } else {
+                    skipped += 1
+                }
+            } else {
+                val existing = fields.firstOrNull { it.profileId == pid && !it.builtin && it.label.equals(label, true) }
+                if (existing != null) {
+                    if (existing.value.isBlank()) {
+                        existing.value = cleanVal
+                        filled += 1
+                    } else {
+                        skipped += 1
+                    }
+                } else {
+                    val words = label.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.take(4).joinToString(",")
+                    fields.add(
+                        FillField(
+                            id = UUID.randomUUID().toString(),
+                            profileId = pid,
+                            key = "custom",
+                            label = label.take(40),
+                            value = cleanVal,
+                            group = "Custom",
+                            colorIdx = 4,
+                            sensitive = false,
+                            matchWords = words,
+                            builtin = false
+                        )
+                    )
+                    added += 1
+                }
+            }
+        }
+        val total = filled + added
+        val summary = when {
+            total == 0 && skipped == 0 -> "No Label: value lines found"
+            total == 0 -> "Nothing new · $skipped already filled"
+            skipped > 0 -> "Imported $total detail(s) · skipped $skipped already filled"
+            else -> "Imported $total detail(s)"
+        }
+        if (total > 0) {
+            checkValueEggs(pid)
+            addLog("BLOCK IMPORTED", "$total detail(s)")
+            awardEgg("paste_import")
+            save()
+        }
+        lastMsg = summary
+        return summary
+    }
+
     // ---------- redacted card as a PNG ----------
 
     fun renderCardPng(): String? {
@@ -1183,6 +1328,21 @@ class VaultStore private constructor(context: Context) {
                 }
             }
         }
+        if (n >= 1) awardEgg("first_fill")
+        if (n >= 10) awardEgg("fill_10")
+        save()
+    }
+
+    // Called by the autofill service whenever it puts a suggestion in front of the user.
+    fun recordOffer(profileName: String, keys: List<String>, packageName: String, domain: String = "") {
+        val where = appLabel(packageName)
+        val site = normDomain(domain)
+        val pkgTag = if (site.isNotBlank()) "$packageName|$site" else packageName
+        val title = "$profileName · ${keys.size} field(s) · $where" + (if (site.isNotBlank()) " · $site" else "")
+        val prev = log.firstOrNull()
+        if (prev != null && prev.action == "SUGGESTED" && prev.title == title && prev.pkg == pkgTag && System.currentTimeMillis() - prev.at < 8000) return
+        val n = incCounter("fill")
+        addLog("SUGGESTED", title, pkgTag)
         if (n >= 1) awardEgg("first_fill")
         if (n >= 10) awardEgg("fill_10")
         save()

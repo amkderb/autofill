@@ -83,6 +83,44 @@ class AutoFillService : AutofillService() {
         }
     }
 
+    private fun birthdayPart(signal: String): String? {
+        val s = signal.replace("_", " ").replace("-", " ")
+        val day = s.contains("birthdateday") || s.contains("dobday") || s.contains("dob day") || s.contains("birth day") ||
+            s.contains("birthday day") || s.contains("day of birth") || s.contains("dayofbirth")
+        val month = s.contains("birthdatemonth") || s.contains("dobmonth") || s.contains("dob month") || s.contains("birth month") ||
+            s.contains("birthday month") || s.contains("month of birth") || s.contains("monthofbirth")
+        val year = s.contains("birthdateyear") || s.contains("dobyear") || s.contains("dob year") || s.contains("birth year") ||
+            s.contains("birthday year") || s.contains("year of birth") || s.contains("yearofbirth")
+        return when {
+            day -> "day"
+            month -> "month"
+            year -> "year"
+            else -> null
+        }
+    }
+
+    // Returns the field, the value to fill, and whether it is a split birthday part (day/month/year).
+    private fun resolveField(store: VaultStore, profileId: String, node: ParsedNode): Triple<FillField, String, Boolean>? {
+        val part = birthdayPart(node.signal)
+        if (part != null) {
+            val f = store.fields.firstOrNull { it.profileId == profileId && it.builtin && it.key == FieldKind.BIRTHDAY.key && it.isFilled() }
+            if (f != null) {
+                val bp = VaultUtil.parseBirthday(f.value)
+                if (bp != null) {
+                    val v = when (part) {
+                        "day" -> bp.day
+                        "month" -> bp.month
+                        "year" -> bp.year
+                        else -> ""
+                    }
+                    if (v.isNotBlank()) return Triple(f, v, true)
+                }
+            }
+        }
+        val field = matchField(store, profileId, node) ?: return null
+        return Triple(field, field.value, false)
+    }
+
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         try {
             val store = VaultStore.get(applicationContext)
@@ -120,14 +158,18 @@ class AutoFillService : AutofillService() {
             var datasets = 0
             for (profile in targets) {
                 val picked = mutableListOf<Pair<AutofillId, String>>()
+                val pickedKeys = mutableListOf<String>()
                 val usedFieldIds = mutableSetOf<String>()
                 for (n in nodes) {
                     if (n.password) continue
-                    val field = matchField(store, profile.id, n) ?: continue
-                    if (!usedFieldIds.add(field.id)) continue
-                    picked.add(Pair(n.id, field.value))
+                    val hit = resolveField(store, profile.id, n) ?: continue
+                    val field = hit.first
+                    if (!hit.third && !usedFieldIds.add(field.id)) continue
+                    picked.add(Pair(n.id, hit.second))
+                    pickedKeys.add(field.key)
                 }
                 if (picked.isEmpty()) continue
+                store.main.post { store.recordOffer(profile.name, pickedKeys.toList(), pkg, domain) }
                 val card4 = store.fields.firstOrNull { it.profileId == profile.id && it.key == FieldKind.CARD_NUMBER.key && it.isFilled() }
                     ?.value?.filter { it.isDigit() }?.takeLast(4)
                 val cardTail = if (!card4.isNullOrEmpty()) " · •••• $card4" else ""

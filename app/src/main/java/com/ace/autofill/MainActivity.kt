@@ -54,6 +54,7 @@ sealed interface Route {
     data object EggsLog : Route
     data object PallyShare : Route
     data object AppRules : Route
+    data object PasteDetails : Route
 }
 
 class MainActivity : ComponentActivity() {
@@ -184,7 +185,7 @@ fun Shell(store: VaultStore, resumeTick: Int) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (current == null) {
                     when (tab) {
-                        0 -> FieldsScreen(store, onOpen = { push(Route.FieldEdit(it)) }, onAdd = { push(Route.AddField) }, onLearn = { push(Route.LearnReview) }, onShare = { push(Route.PallyShare) }, onBackup = { push(Route.Backup) })
+                        0 -> FieldsScreen(store, onOpen = { push(Route.FieldEdit(it)) }, onAdd = { push(Route.AddField) }, onLearn = { push(Route.LearnReview) }, onPaste = { push(Route.PasteDetails) }, onShare = { push(Route.PallyShare) }, onBackup = { push(Route.Backup) })
                         1 -> ProfilesScreen(store)
                         2 -> ActivityScreen(store)
                         else -> SettingsScreen(store, onNav = { push(it) })
@@ -199,6 +200,7 @@ fun Shell(store: VaultStore, resumeTick: Int) {
                         is Route.EggsLog -> EggsLogScreen(store, onBack = { pop() })
                         is Route.PallyShare -> PallyShareScreen(store, onBack = { pop() })
                         is Route.AppRules -> AppRulesScreen(store, onBack = { pop() })
+                        is Route.PasteDetails -> PasteDetailsScreen(store, onBack = { pop() })
                         else -> {}
                     }
                 }
