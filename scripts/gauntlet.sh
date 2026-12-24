@@ -105,17 +105,18 @@ scroll_top() {
 # Scroll the FIELDS list itself to its top. Unlike scroll_top this stays inside the list
 # area (y 50% -> 33%), so it still works while the keyboard shrinks the window.
 list_top() {
-  # Starts below the search field so the drag stays inside the list even when the
-  # quick copy row sits above the search box and the keyboard shortens the list.
-  for _i in 1 2 3 4 5; do
-    adb shell input swipe $((W / 2)) $((H * 44 / 100)) $((W / 2)) $((H * 55 / 100)) 220 || true
+# The list viewport is y 44.6%-57.1% while the keyboard is up (y 1043-1337 on
+  # 2340); 44% lands on the horizontal quick copy chip row above it, so the drag
+  # must stay inside 55% -> 46% to scroll the vertical list itself.
+  for _i in 1 2 3 4 5 6; do
+    adb shell input swipe $((W / 2)) $((H * 55 / 100)) $((W / 2)) $((H * 46 / 100)) 240 || true
   done
   sleep 2
 }
 
 # One short drag up inside the list area, to see rows just below the keyboard fold.
 list_nudge() {
-  adb shell input swipe $((W / 2)) $((H * 55 / 100)) $((W / 2)) $((H * 44 / 100)) 300 || true
+  adb shell input swipe $((W / 2)) $((H * 55 / 100)) $((W / 2)) $((H * 46 / 100)) 300 || true
   sleep 2
 }
 
@@ -500,9 +501,9 @@ type_in_field "Search fields" "zzzzzz" 3
 sleep 2
 dump_ui 15-empty-search
 check "empty search state" "NO FIELDS HERE" "$OUT/15-empty-search.xml"
-check_any "main add field" "＋ ADD FIELD" "$OUT/15-empty-search.xml" "$OUT/15b-empty-search.xml"
 list_nudge
 dump_ui 15b-empty-search
+check_any "main add field" "＋ ADD FIELD" "$OUT/15-empty-search.xml" "$OUT/15b-empty-search.xml"
 check_any "main learned button" "LEARNED FIELDS (0)" "$OUT/15-empty-search.xml" "$OUT/15b-empty-search.xml"
 tap_text "CLEAR" exact || true
 sleep 1
